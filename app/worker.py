@@ -4,6 +4,8 @@ import logging
 import threading
 import time
 
+import yt_dlp
+
 from . import captions, config, db, library, summarize, transcribe, youtube
 
 log = logging.getLogger(__name__)
@@ -55,7 +57,10 @@ def _loop() -> None:
 
 
 def _short_error(exc: Exception) -> str:
-    text = str(exc).replace("ERROR: ", "").strip() or exc.__class__.__name__
+    if isinstance(exc, (yt_dlp.utils.DownloadError, youtube.ChannelNotFound)):
+        text = str(exc).replace("ERROR: ", "").strip()
+    else:  # a bug on our side: say so rather than show a bare "'url'"
+        text = f"something went wrong inside the app ({exc.__class__.__name__}: {exc}); see the container log"
     return text[:400]
 
 
@@ -64,23 +69,47 @@ def _progress(job_id: int, message: str, video_id: str | None = None, title: str
         db.set_job(conn, job_id, message=message, video_id=video_id, title=title)
 
 
+def _queue_many(job: dict, urls: list[str], label: str, note: str = "") -> None:
+    with db.session() as conn:
+        known = {r["url"] for r in conn.execute("SELECT url FROM videos")}
+        new = [u for u in urls if u not in known and not db.job_pending(conn, u)]
+        for url in new:
+            db.add_job(conn, url, priority=1)  # bulk: single links you add still go first
+        message = f"{label}: queued {len(new)} video{'s' if len(new) != 1 else ''}"
+        if len(urls) > len(new):
+            message += f", skipped {len(urls) - len(new)} already collected"
+        db.set_job(conn, job["id"], status="done", message=message + note)
+    wake()
+
+
+def _collect_channel(job: dict) -> None:
+    """A channel link pasted in the add box: collect its latest videos and live streams once."""
+    from . import subscriptions  # imported here: subscriptions imports this module
+
+    _progress(job["id"], "reading the channel")
+    channel = subscriptions.resolve_channel(job["url"])
+    with db.session() as conn:
+        db.set_job(conn, job["id"], title=f"{channel['name']} (channel)")
+    listed = []
+    for tab in ("videos", "streams"):
+        listed += subscriptions.list_tab(channel["channel_id"], tab, config.MAX_PLAYLIST_ITEMS)
+    listed = listed[: config.MAX_PLAYLIST_ITEMS]
+    urls = [f"https://www.youtube.com/watch?v={vid}" for vid, _ in reversed(listed)]
+    _queue_many(job, urls, f"channel {channel['name']}",
+                " (to keep collecting their new uploads, follow them on the Following page)")
+
+
 def process(job: dict) -> None:
     job_id = job["id"]
+    if youtube.is_channel_url(job["url"]):
+        _collect_channel(job)
+        return
+
     _progress(job_id, "reading video details")
     info = youtube.extract(job["url"])
 
     if youtube.is_playlist(info):
-        urls = youtube.playlist_urls(info)
-        with db.session() as conn:
-            known = {r["url"] for r in conn.execute("SELECT url FROM videos")}
-            new = [u for u in urls if u not in known]
-            for url in new:
-                db.add_job(conn, url)
-            db.set_job(
-                conn, job_id, status="done",
-                message=f"playlist “{info.get('title') or job['url']}”: queued {len(new)} videos"
-                + (f", skipped {len(urls) - len(new)} already in the catalog" if len(urls) > len(new) else ""),
-            )
+        _queue_many(job, youtube.playlist_urls(info), f"playlist “{info.get('title') or job['url']}”")
         return
 
     video = youtube.metadata(info)

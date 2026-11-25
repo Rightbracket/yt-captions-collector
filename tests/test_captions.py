@@ -71,3 +71,23 @@ def test_pick_track_foreign_video():
 def test_pick_format_order():
     assert captions.pick_format([{"ext": "vtt", "url": "v"}, {"ext": "json3", "url": "j"}])["ext"] == "json3"
     assert captions.pick_format([{"ext": "srt"}]) is None
+
+
+def test_channel_urls_are_recognized():
+    from app import youtube
+    for url in ("https://www.youtube.com/@examplecreator", "https://www.youtube.com/@examplecreator/videos",
+                "https://youtube.com/channel/UCYO_jab_esuFRV4b17AJtAw", "https://www.youtube.com/c/Name/",
+                "https://m.youtube.com/@someone?si=abc"):
+        assert youtube.is_channel_url(url), url
+    for url in ("https://www.youtube.com/watch?v=jNQXAC9IVRw", "https://www.youtube.com/playlist?list=PL1",
+                "https://www.youtube.com/@examplecreator/playlists"):
+        assert not youtube.is_channel_url(url), url
+
+
+def test_playlist_skips_channel_tabs():
+    from app import youtube
+    info = {"entries": [
+        {"id": "UCYO_jab_esuFRV4b17AJtAw", "title": "X - Videos"},  # a tab, no url key
+        {"id": "jNQXAC9IVRw", "ie_key": "Youtube"},
+    ]}
+    assert youtube.playlist_urls(info) == ["https://www.youtube.com/watch?v=jNQXAC9IVRw"]

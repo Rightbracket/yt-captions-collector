@@ -1,5 +1,6 @@
 """yt-dlp wrapper: metadata, playlist expansion, and caption download."""
 
+import re
 from datetime import datetime
 
 import yt_dlp
@@ -35,20 +36,29 @@ def is_playlist(info: dict) -> bool:
     return info.get("_type") in ("playlist", "multi_video")
 
 
+class ChannelNotFound(ValueError):
+    """A link that should name a YouTube channel but doesn't resolve to one."""
+
+
+CHANNEL_URL_RE = re.compile(
+    r"^https?://(?:www\.|m\.)?youtube\.com/(?:@[^/?#]+|channel/[^/?#]+|c/[^/?#]+|user/[^/?#]+)"
+    r"(?:/(?:featured|videos|streams|shorts))?/?(?:[?#].*)?$"
+)
+
+
+def is_channel_url(url: str) -> bool:
+    return bool(CHANNEL_URL_RE.match(url.strip()))
+
+
 def playlist_urls(info: dict) -> list[str]:
+    """Video links in a playlist. Nested playlists (e.g. channel tabs) are skipped."""
     urls = []
     for entry in info.get("entries") or []:
-        if not entry:
-            continue
-        if entry.get("_type") == "playlist" or entry.get("ie_key") == "YoutubeTab":
-            # A channel page lists its tabs (Videos, Shorts, ...) as nested playlists.
-            urls.extend(playlist_urls(extract(entry["url"])))
+        if not entry or entry.get("_type") == "playlist" or entry.get("ie_key") == "YoutubeTab":
             continue
         vid = entry.get("id")
-        if vid and entry.get("ie_key", "Youtube") == "Youtube":
+        if vid and entry.get("ie_key", "Youtube") == "Youtube" and len(vid) == 11:
             urls.append(f"https://www.youtube.com/watch?v={vid}")
-        elif entry.get("url"):
-            urls.append(entry["url"])
     return urls[: config.MAX_PLAYLIST_ITEMS]
 
 

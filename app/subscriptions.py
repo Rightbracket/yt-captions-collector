@@ -23,8 +23,7 @@ RECENT_WINDOW = 50
 VIDEO_ID_RE = re.compile(r"(?:[?&]v=|youtu\.be/|/shorts/|/live/|/embed/)([\w-]{11})")
 
 
-class ChannelNotFound(ValueError):
-    pass
+ChannelNotFound = youtube.ChannelNotFound
 
 
 def resolve_channel(link: str) -> dict:
