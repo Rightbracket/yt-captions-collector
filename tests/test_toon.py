@@ -26,7 +26,7 @@ def body(response):
 
 def test_video_list_is_a_table(llm):
     text = body(llm.videos())
-    assert "videos[2]{id,title,channel,date,duration,tags,summary}:" in text
+    assert "videos[2]{id,title,channel,date,duration,tags,summary,description}:" in text
     data = decode(text)
     assert data["total"] == 2
     assert {v["id"] for v in data["videos"]} == {"abc123", "zzz999"}

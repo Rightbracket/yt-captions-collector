@@ -65,7 +65,8 @@
         {% if v.caption_source == 'none' %}· <span class="err">no captions</span>{% elif v.caption_source == 'whisper' %}· transcribed by Whisper{% endif %}
       </p>
       {% if v.snippet %}<p class="snippet">{{ v.snippet | highlight }}</p>{% endif %}
-      {% if v.summary %}<p class="summary">{{ v.summary }}</p>{% endif %}
+      {% if v.summary %}<p class="summary">{{ v.summary }}</p>
+      {% elif v.description %}<p class="summary from-description" title="From the YouTube description">{{ v.description | truncate(240) }}</p>{% endif %}
       {% if v.tags %}<p class="tags small">{% for t in v.tags %}<a class="tag" href="/?tag={{ t | urlencode }}">{{ t }}</a>{% endfor %}</p>{% endif %}
     </div>
   </article>

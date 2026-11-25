@@ -56,12 +56,12 @@ def _loop() -> None:
             log.exception("job %s failed", job["id"])
             with db.session() as conn:
                 db.set_job(conn, job["id"], status="error", message=_short_error(exc))
-        if job.get("priority"):
+        if job.get("priority") and job.get("kind", "fetch") == "fetch":
             time.sleep(settings.get("job_delay_seconds"))
 
 
 def _short_error(exc: Exception) -> str:
-    if isinstance(exc, (yt_dlp.utils.DownloadError, youtube.ChannelNotFound)):
+    if isinstance(exc, (yt_dlp.utils.DownloadError, youtube.ChannelNotFound, summarize.SummaryError)):
         text = str(exc).replace("ERROR: ", "").strip()
     else:  # a bug on our side: say so rather than show a bare "'url'"
         text = f"something went wrong inside the app ({exc.__class__.__name__}: {exc}); see the container log"
@@ -116,8 +116,28 @@ def _follow_channel(job: dict) -> None:
         db.set_job(conn, job["id"], status="done", message=message)
 
 
+def _summarize_existing(job: dict) -> None:
+    """Write the AI summary, key points and tags for a video already in the catalog."""
+    with db.session() as conn:
+        video = db.get_video(conn, job["video_id"])
+    if not video:
+        raise summarize.SummaryError("This video is no longer in the catalog.")
+    _progress(job["id"], "writing summary with Claude", video["id"], video["title"])
+    result = summarize.summarize(video, captions.strip_timestamps(video["transcript"] or ""), strict=True)
+    with db.session() as conn:
+        fields = {"summary": result["summary"], "summary_source": "claude", "key_points": result["key_points"]}
+        if not video["tags_edited"]:
+            fields["tags"] = result["tags"]
+        db.update_video(conn, video["id"], **fields)
+        library.write(conn, video["id"])
+        db.set_job(conn, job["id"], status="done", message="AI summary written")
+
+
 def process(job: dict) -> None:
     job_id = job["id"]
+    if job.get("kind") == "summarize":
+        _summarize_existing(job)
+        return
     if youtube.is_channel_url(job["url"]):
         _follow_channel(job)
         return

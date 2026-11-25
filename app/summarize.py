@@ -1,7 +1,8 @@
 """Short summary, key points, and tags for a video.
 
-Uses Claude when ANTHROPIC_API_KEY is set. Without a key, the summary is the
-opening of the video description and the tags come from YouTube's own tags.
+Uses Claude when an API key is set (Settings page or ANTHROPIC_API_KEY). Without
+one there is no summary (the YouTube description is kept separately) and the
+tags come from YouTube's own tags.
 """
 
 import json
@@ -39,14 +40,44 @@ def enabled() -> bool:
     return bool(settings.get("summaries_enabled") and settings.get("anthropic_api_key"))
 
 
-def summarize(video: dict, transcript: str) -> dict:
-    """Return {summary, key_points, tags, source}."""
+class SummaryError(RuntimeError):
+    """Claude couldn't write a summary; the message says why in plain words."""
+
+
+def summarize(video: dict, transcript: str, strict: bool = False) -> dict:
+    """Return {summary, key_points, tags, source}.
+
+    While collecting a video, a failed summary falls back to none so the video is
+    still saved. With strict=True (you asked for a summary) failures raise.
+    """
+    if strict and not enabled():
+        raise SummaryError("Add an Anthropic API key in Settings (and turn summaries on) first.")
+    if strict and not transcript.strip():
+        raise SummaryError("This video has no transcript to summarize.")
     if enabled() and transcript.strip():
         try:
             return _claude(video, transcript)
-        except Exception as exc:  # fall back rather than fail the whole job
+        except Exception as exc:
             log.warning("Claude summary failed for %s: %s", video["id"], exc)
+            if strict:
+                raise SummaryError(_explain(exc)) from exc
     return _plain(video)
+
+
+def _explain(exc: Exception) -> str:
+    import anthropic
+
+    if isinstance(exc, anthropic.AuthenticationError):
+        return "The Anthropic API key was rejected. Check it in Settings."
+    if isinstance(exc, anthropic.PermissionDeniedError):
+        return "The API key isn't allowed to use this model. Try another model in Settings."
+    if isinstance(exc, anthropic.RateLimitError):
+        return "Anthropic's rate limit was hit; retry in a minute."
+    if isinstance(exc, anthropic.APIStatusError) and exc.status_code == 400 and "credit" in str(exc).lower():
+        return "The Anthropic account is out of credit."
+    if isinstance(exc, anthropic.APIConnectionError):
+        return "Couldn't reach Anthropic's API (network problem)."
+    return f"Claude couldn't summarize it: {exc}"[:400]
 
 
 def _claude(video: dict, transcript: str) -> dict:
@@ -87,23 +118,31 @@ def _claude(video: dict, transcript: str) -> dict:
 
 
 def _plain(video: dict) -> dict:
-    description = video.get("description") or ""
-    # First paragraph of the description, skipping lines that carry links (those
-    # are usually sponsor, Patreon, or social lines), capped at ~3 sentences.
-    first = ""
-    for paragraph in re.split(r"\n\s*\n", description):
-        lines = [ln.strip() for ln in paragraph.splitlines()]
-        kept = [ln for ln in lines if ln and not re.search(r"https?://|www\.", ln)]
-        if kept:
-            first = " ".join(kept)
-            break
-    sentences = re.split(r"(?<=[.!?])\s+", first)
-    summary = " ".join(sentences[:3]).strip()
     return {
-        "summary": summary,
+        "summary": None,
         "key_points": [],
         "tags": _clean_tags((video.get("youtube_tags") or [])[:8]),
-        "source": "description",
+        "source": None,
+    }
+
+
+# Rough prices in US dollars per million tokens (input, output), for the estimate
+# shown before summarizing many videos at once.
+PRICES = {
+    "claude-opus-5-5": (4.00, 20.00),
+    "claude-sonnet-5-5": (2.00, 10.00),
+    "claude-haiku-5-5": (0.10, 0.50),
+}
+
+
+def estimate(words: int, videos: int, model: str) -> dict:
+    """Approximate tokens and cost to summarize `videos` transcripts totalling `words` words."""
+    tokens_in = int(words * 1.35) + videos * 400      # transcript + prompt and metadata
+    tokens_out = videos * 2500                         # thinking + summary, generously
+    price_in, price_out = PRICES.get(model, PRICES["claude-opus-5-5"])
+    return {
+        "tokens": tokens_in + tokens_out,
+        "dollars": tokens_in / 1e6 * price_in + tokens_out / 1e6 * price_out,
     }
 
 

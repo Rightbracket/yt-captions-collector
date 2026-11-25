@@ -11,7 +11,7 @@
         · {{ v.upload_date or 'undated' }} · {{ v.duration | duration }}
         · <a href="{{ v.url }}" target="_blank" rel="noopener">watch on YouTube</a>
       </p>
-      <p class="meta">Captions: {{ v.caption_source }}{% if v.caption_lang %} ({{ v.caption_lang }}){% endif %} · {{ v.word_count }} words · summary from {{ v.summary_source }}</p>
+      <p class="meta">Captions: {{ v.caption_source }}{% if v.caption_lang %} ({{ v.caption_lang }}){% endif %} · {{ v.word_count }} words</p>
       <p class="meta">File: <code>data/{{ v.transcript_path }}</code></p>
       <div class="row">
         <a class="button" href="/video/{{ v.id }}/transcript.txt" target="_blank">Open text file</a>
@@ -22,21 +22,56 @@
     </div>
   </div>
 
-  {% if v.key_points %}
+  {% set busy = summary_job and summary_job.status in ('queued', 'running') %}
+  <section class="card" id="summary">
+    <div class="section-head">
+      <h2>{{ 'Your summary' if v.summary_source == 'manual' else 'AI summary' }}</h2>
+      {% if v.word_count %}
+      <form method="post" action="/video/{{ v.id }}/summarize"
+            {% if v.summary_source == 'manual' %}onsubmit="return confirm('Replace your own summary with one written by Claude?')"{% endif %}>
+        <button class="small {{ 'ghost' if v.summary }}" {{ 'disabled' if busy or not can_summarize }}>
+          {{ 'Regenerate' if v.summary_source == 'claude' else 'Generate AI summary' }}</button>
+      </form>
+      {% endif %}
+    </div>
+    {% if busy %}
+      <p class="status working"><span class="spinner"></span> Claude is writing the summary… {{ '(waiting in the queue)' if summary_job.status == 'queued' }}</p>
+    {% elif summary_job and summary_job.status == 'error' %}
+      <p class="banner error">The last try failed: {{ summary_job.message }}</p>
+    {% endif %}
+    {% if v.summary %}
+      <p class="summary-text">{{ v.summary }}</p>
+      {% if v.key_points %}
+      <h3 class="sub-head">Key points</h3>
+      <ul class="points">{% for p in v.key_points %}<li>{{ p }}</li>{% endfor %}</ul>
+      {% endif %}
+    {% elif not busy %}
+      <p class="muted">
+        {% if not v.word_count %}There's no transcript, so there's nothing to summarize.
+        {% elif can_summarize %}No AI summary yet. Generate one from the saved transcript; nothing is downloaded again.
+        {% else %}No AI summary yet. Add an Anthropic API key in <a href="/settings">Settings</a> to generate one.{% endif %}
+      </p>
+    {% endif %}
+    {% if v.tags %}<p class="tags small">{% for t in v.tags %}<a class="tag" href="/?tag={{ t | urlencode }}">{{ t }}</a>{% endfor %}</p>{% endif %}
+  </section>
+
+  {% if v.description %}
   <section class="card">
-    <h2>Key points</h2>
-    <ul class="points">{% for p in v.key_points %}<li>{{ p }}</li>{% endfor %}</ul>
+    <h2>YouTube description</h2>
+    <div class="desc-box"><pre class="desc">{{ v.description }}</pre></div>
   </section>
   {% endif %}
 
-  <section class="card">
+  <details class="card">
+    <summary>Edit tags, notes, or write your own summary</summary>
     <form method="post" action="/video/{{ v.id }}/edit" class="edit">
       <label>Summary <textarea name="summary" rows="4">{{ v.summary or '' }}</textarea></label>
       <label>Tags (comma separated) <input name="tags" value="{{ v.tags | join(', ') }}"></label>
       <label>Notes <textarea name="notes" rows="2">{{ v.notes }}</textarea></label>
-      <div class="row"><button type="submit">Save</button></div>
+      <div class="row"><button type="submit">Save</button>
+        <span class="muted">Tags you change here are kept when the AI summary is regenerated.</span></div>
     </form>
-  </section>
+  </details>
 
   <section class="card">
     <h2>Transcript</h2>
@@ -54,8 +89,13 @@
     {% endif %}
   </section>
 
-  {% if v.description %}
-  <details class="card"><summary>YouTube description</summary><pre class="desc">{{ v.description }}</pre></details>
-  {% endif %}
 </article>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // While Claude is writing, check back every few seconds.
+  if (document.querySelector("#summary .spinner")) setTimeout(() => location.reload(), 4000);
+  if (location.search.includes("summarizing=")) history.replaceState(null, "", location.pathname + "#summary");
+</script>
 {% endblock %}

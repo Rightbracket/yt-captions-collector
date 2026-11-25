@@ -187,3 +187,13 @@ ol.jobs .job::before { counter-increment: q; content: counter(q); color: var(--m
 .setting > label:not(.check) { margin-bottom: 2px; }
 .setting p.small { margin: 4px 0 0; }
 .save-bar { position: sticky; bottom: 0; padding: 12px 0; background: var(--bg); }
+
+/* Video page */
+.summary-text { font-size: 16px; margin: 4px 0 10px; }
+.sub-head { font-size: 14px; margin: 12px 0 4px; }
+.desc-box { max-height: 220px; overflow: auto; }
+.desc-box .desc { margin: 0; }
+details.card > summary { font-size: 15px; }
+.from-description { color: var(--muted); }
+.bulk { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 0 0 16px; }
+.bulk p { margin: 0 0 8px; }

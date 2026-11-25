@@ -261,9 +261,14 @@ def settings_page(request: Request, saved: int | None = None):
     for item in settings.SETTINGS:
         groups.setdefault(item.group, []).append(item)
     values = settings.all_values()
+    with db.session() as conn:
+        missing = db.without_ai_summary(conn)
+    cost = summarize.estimate(missing["words"], missing["count"], values["summary_model"])
+    model_name = dict(settings.BY_KEY["summary_model"].choices).get(values["summary_model"], values["summary_model"])
     return templates.TemplateResponse(request, "settings.html", {
         "groups": groups, "values": values, "saved": saved,
         "key_hint": settings.masked(values["anthropic_api_key"]),
+        "missing": missing, "cost": cost, "model_name": model_name, "can_summarize": summarize.enabled(),
     })
 
 
@@ -297,25 +302,51 @@ def _video_or_404(conn, video_id: str) -> dict:
 
 
 @app.get("/video/{video_id}", response_class=HTMLResponse)
-def video_page(request: Request, video_id: str):
+def video_page(request: Request, video_id: str, summarizing: int = 0):
     with db.session() as conn:
         video = _video_or_404(conn, video_id)
-    return templates.TemplateResponse(request, "video.html", {"v": video})
+        job = conn.execute(
+            "SELECT status, message FROM jobs WHERE kind = 'summarize' AND video_id = ? ORDER BY id DESC LIMIT 1",
+            (video_id,),
+        ).fetchone()
+    return templates.TemplateResponse(request, "video.html", {
+        "v": video, "summary_job": dict(job) if job else None, "can_summarize": summarize.enabled(),
+    })
 
 
 @app.post("/video/{video_id}/edit")
 def video_edit(video_id: str, tags: str = Form(""), summary: str = Form(""), notes: str = Form("")):
     with db.session() as conn:
         video = _video_or_404(conn, video_id)
-        fields = {
-            "tags": [t for t in dict.fromkeys(x.strip().lower() for x in tags.split(",")) if t],
-            "notes": notes.strip(),
-        }
+        new_tags = [t for t in dict.fromkeys(x.strip().lower() for x in tags.split(",")) if t]
+        fields = {"tags": new_tags, "notes": notes.strip()}
+        if new_tags != video["tags"]:
+            fields["tags_edited"] = 1  # keep your tags when the AI summary is redone
         if summary.strip() != (video["summary"] or "").strip():
             fields.update(summary=summary.strip(), summary_source="manual")
         db.update_video(conn, video_id, **fields)
         library.write(conn, video_id)
     return RedirectResponse(f"/video/{video_id}", status_code=303)
+
+
+@app.post("/video/{video_id}/summarize")
+def video_summarize(video_id: str):
+    """Write (or rewrite) the AI summary from the transcript already saved. No re-download."""
+    with db.session() as conn:
+        _video_or_404(conn, video_id)
+        db.queue_summaries(conn, [video_id], priority=-1)  # you're waiting for it: do it next
+    worker.wake()
+    return _redirect(f"/video/{video_id}?summarizing=1")
+
+
+@app.post("/summaries/all")
+def summaries_all():
+    """Queue AI summaries for every video that doesn't have one yet."""
+    with db.session() as conn:
+        missing = db.without_ai_summary(conn)
+        db.queue_summaries(conn, missing["ids"], priority=1)
+    worker.wake()
+    return _redirect("/queue")
 
 
 @app.post("/video/{video_id}/reprocess")

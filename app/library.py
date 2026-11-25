@@ -37,11 +37,14 @@ def render(video: dict) -> str:
         "",
     ]
     if video.get("summary"):
-        lines += ["Summary:", video["summary"], ""]
+        label = "Summary (AI):" if video.get("summary_source") == "claude" else "Summary:"
+        lines += [label, video["summary"], ""]
     if video.get("key_points"):
         lines += ["Key points:", *[f"- {p}" for p in video["key_points"]], ""]
     if video.get("notes"):
         lines += ["Notes:", video["notes"], ""]
+    if video.get("description"):
+        lines += ["YouTube description:", video["description"].strip(), ""]
     lines += ["Transcript:", video.get("transcript") or "(no transcript available)", ""]
     return "\n".join(lines)
 
@@ -71,7 +74,7 @@ def remove_file(rel: str) -> None:
 
 
 CATALOG_FIELDS = (
-    "id", "title", "channel", "url", "upload_date", "duration", "tags", "summary",
+    "id", "title", "channel", "url", "upload_date", "duration", "tags", "summary", "description",
     "key_points", "caption_source", "caption_lang", "word_count", "transcript_path",
     "notes", "added_at",
 )

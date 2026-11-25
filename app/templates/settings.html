@@ -8,6 +8,24 @@
   {% for group, items in groups.items() %}
   <section class="card">
     <h2>{{ group }}</h2>
+    {% if group == 'Summaries' %}
+    <div class="bulk">
+      {% if missing.count %}
+        <p><strong>{{ missing.count }} video{{ '' if missing.count == 1 else 's' }}</strong> in your catalog
+          {{ 'has' if missing.count == 1 else 'have' }} no AI summary yet
+          ({{ '{:,}'.format(missing.words) }} words of transcript).
+          With {{ model_name }} that's roughly <strong>${{ '%.0f' % cost.dollars if cost.dollars >= 10 else '%.2f' % cost.dollars }}</strong>
+          ({{ '%.1f' % (cost.tokens / 1e6) }} million tokens); a cheaper model costs less.</p>
+        <button type="submit" form="summarize-all" {{ 'disabled' if not can_summarize }}
+                onclick="return confirm('Summarize {{ missing.count }} videos with {{ model_name }}? Estimated cost about ${{ '%.2f' % cost.dollars }}. They go in the queue after anything you add yourself, and you can pause or remove them there.')">
+          Summarize all {{ missing.count }}</button>
+        {% if not can_summarize %}<span class="muted">Save an API key first.</span>{% endif %}
+      {% else %}
+        <p class="muted">Every video with a transcript has a summary.</p>
+      {% endif %}
+      <p class="muted small">For a single video, use "Generate AI summary" on its page. Estimates use list prices and are approximate.</p>
+    </div>
+    {% endif %}
     {% if group == 'Following creators' %}<p class="muted">Defaults for creators you follow from now on. Each creator can be changed on the <a href="/subscriptions">Following</a> page.</p>{% endif %}
     {% for s in items %}
     {% set v = values[s.key] %}
@@ -41,6 +59,7 @@
   {% endfor %}
   <div class="save-bar"><button type="submit">Save settings</button></div>
 </form>
+<form id="summarize-all" method="post" action="/summaries/all" hidden></form>
 {% endblock %}
 {% block scripts %}
 <script>

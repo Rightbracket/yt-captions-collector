@@ -30,11 +30,18 @@ def _row(video: dict) -> dict:
         "duration": library_duration(video["duration"]),
         "tags": "; ".join(video["tags"]),
         "summary": video["summary"] or "",
+        # The opening of the YouTube description; the full text is on the video call.
+        "description": _first(video["description"], 280),
     }
     if "snippet" in video:
         # Matched words in **bold**, as in Markdown.
         row["match"] = (video["snippet"] or "").replace(db.MATCH_START, "**").replace(db.MATCH_END, "**")
     return row
+
+
+def _first(text: str | None, limit: int) -> str:
+    text = " ".join((text or "").split())
+    return text if len(text) <= limit else text[: limit - 1].rsplit(" ", 1)[0] + "…"
 
 
 def library_duration(seconds: int | None) -> str:
@@ -99,7 +106,9 @@ def video(video_id: str, transcript: bool = True):
         "duration": library_duration(v["duration"]),
         "tags": v["tags"],
         "summary": v["summary"] or "",
+        "summary_by": {"claude": "AI", "manual": "you"}.get(v["summary_source"], "none"),
         "key_points": v["key_points"],
+        "description": v["description"] or "",
         "notes": v["notes"],
         "captions": v["caption_source"] or "none",
         "words": v["word_count"],

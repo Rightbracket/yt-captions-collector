@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS videos (
     youtube_tags    TEXT NOT NULL DEFAULT '[]',-- JSON list, from YouTube
     tags            TEXT NOT NULL DEFAULT '[]',-- JSON list, yours (editable)
     summary         TEXT,
-    summary_source  TEXT,                      -- 'claude' | 'description' | 'manual'
+    summary_source  TEXT,                      -- 'claude' | 'manual' (NULL: none yet)
     key_points      TEXT NOT NULL DEFAULT '[]',-- JSON list
     caption_source  TEXT,                      -- 'manual' | 'auto' | 'auto-translated' | 'whisper' | 'none'
     caption_lang    TEXT,
@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS videos (
     word_count      INTEGER NOT NULL DEFAULT 0,
     transcript_path TEXT,                      -- relative to DATA_DIR
     notes           TEXT NOT NULL DEFAULT '',
+    tags_edited     INTEGER NOT NULL DEFAULT 0,-- 1: you changed the tags; keep them
     added_at        TEXT NOT NULL,
     updated_at      TEXT NOT NULL
 );
@@ -128,6 +129,18 @@ def _migrate_subscriptions(conn) -> None:
     _add_column(conn, "subscription_seen", "published", "INTEGER")
 
 
+def _migrate_videos_and_jobs(conn) -> None:
+    _add_column(conn, "videos", "tags_edited", "INTEGER NOT NULL DEFAULT 0")
+    # 'fetch': collect a link. 'summarize': write the AI summary for a video already collected.
+    _add_column(conn, "jobs", "kind", "TEXT NOT NULL DEFAULT 'fetch'")
+    # Earlier versions copied the start of the YouTube description into the
+    # summary. The description has its own field, so the summary now holds
+    # only AI-written or hand-written text.
+    conn.execute(
+        "UPDATE videos SET summary = NULL, summary_source = NULL WHERE summary_source = 'description'"
+    )
+
+
 def init() -> None:
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     with session() as conn:
@@ -138,6 +151,7 @@ def init() -> None:
         if "priority" not in columns:  # 0: added by you, 1: from a subscription
             conn.execute("ALTER TABLE jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 0")
         _migrate_subscriptions(conn)
+        _migrate_videos_and_jobs(conn)
         conn.execute(
             "UPDATE subscriptions SET status='new', message='restarted' WHERE status='checking'"
         )
@@ -179,11 +193,18 @@ def save_video(conn, video: dict) -> None:
     record["added_at"] = existing["added_at"] if existing else stamp
     if existing:
         record["notes"] = existing["notes"]
-        if existing["tags"]:
+        record["tags_edited"] = existing["tags_edited"]
+        if existing["tags_edited"]:
             record["tags"] = existing["tags"]
-        if existing.get("summary_source") == "manual":
+        keep = existing.get("summary_source") == "manual" or (
+            existing.get("summary_source") == "claude" and record.get("summary_source") != "claude"
+        )
+        if keep:  # never replace your own summary, or an AI one with nothing
             record["summary"] = existing["summary"]
-            record["summary_source"] = "manual"
+            record["summary_source"] = existing["summary_source"]
+            record["key_points"] = existing["key_points"]
+            if not existing["tags_edited"]:
+                record["tags"] = existing["tags"]
     for field in JSON_FIELDS:
         if field in record and not isinstance(record[field], str):
             record[field] = json.dumps(record[field])
@@ -319,13 +340,41 @@ def all_tags(conn) -> list[tuple[str, int]]:
 
 # --- jobs -------------------------------------------------------------------
 
-def add_job(conn, url: str, priority: int = 0, title: str | None = None) -> int:
+def add_job(conn, url: str, priority: int = 0, title: str | None = None, kind: str = "fetch",
+            video_id: str | None = None) -> int:
     stamp = now()
     cur = conn.execute(
-        "INSERT INTO jobs (url, priority, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-        (url, priority, title, stamp, stamp),
+        "INSERT INTO jobs (url, priority, title, kind, video_id, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (url, priority, title, kind, video_id, stamp, stamp),
     )
     return cur.lastrowid
+
+
+def queue_summaries(conn, video_ids: list[str], priority: int) -> int:
+    """Queue AI summaries for videos already in the catalog, skipping ones already waiting."""
+    pending = {r["video_id"] for r in conn.execute(
+        "SELECT video_id FROM jobs WHERE kind = 'summarize' AND status IN ('queued', 'running')")}
+    count = 0
+    for vid in video_ids:
+        if vid in pending:
+            continue
+        video = get_video(conn, vid)
+        if video:
+            add_job(conn, video["url"], priority=priority, title=video["title"], kind="summarize", video_id=vid)
+            count += 1
+    return count
+
+
+def without_ai_summary(conn) -> dict:
+    """Videos with a transcript but no AI or hand-written summary, and their size."""
+    row = conn.execute(
+        "SELECT count(*) AS n, coalesce(sum(word_count), 0) AS words FROM videos "
+        "WHERE summary_source IS NULL AND word_count > 0"
+    ).fetchone()
+    ids = [r["id"] for r in conn.execute(
+        "SELECT id FROM videos WHERE summary_source IS NULL AND word_count > 0 ORDER BY added_at DESC")]
+    return {"count": row["n"], "words": row["words"], "ids": ids}
 
 
 def job_pending(conn, url: str) -> bool:
