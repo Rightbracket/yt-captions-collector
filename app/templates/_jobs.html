@@ -1,0 +1,19 @@
+{% if jobs %}
+<ul class="jobs" data-active="{{ 'yes' if jobs | selectattr('status', 'in', ['queued', 'running']) | list else 'no' }}">
+  {% for j in jobs %}
+  <li class="job {{ j.status }}">
+    <span class="badge {{ j.status }}">{{ j.status }}</span>
+    <span class="job-main">
+      {% if j.video_id and j.title %}<a href="/video/{{ j.video_id }}">{{ j.title }}</a>{% else %}<span class="url">{{ j.url }}</span>{% endif %}
+      <span class="muted">{{ j.message }}</span>
+    </span>
+    {% if j.status == 'error' %}
+    <form method="post" action="/jobs/{{ j.id }}/retry"><button class="small">Retry</button></form>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+<form method="post" action="/jobs/clear" class="right"><button class="small ghost">Clear finished</button></form>
+{% else %}
+<p class="muted">Nothing in the queue.</p>
+{% endif %}

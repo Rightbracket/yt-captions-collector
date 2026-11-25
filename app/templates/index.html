@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card add">
+  <form method="post" action="/add">
+    <label for="urls">Paste YouTube links (one or many; playlists and channels work too)</label>
+    <textarea id="urls" name="urls" rows="3" placeholder="https://www.youtube.com/watch?v=..." autofocus required></textarea>
+    <div class="row">
+      <button type="submit">Add to catalog</button>
+      <span class="muted">
+        Summaries: {{ 'Claude' if status.claude else 'from description (set ANTHROPIC_API_KEY for Claude)' }}
+        · Whisper fallback: {{ 'on' if status.whisper else 'off' }}
+        · Caption languages: {{ status.langs }}
+      </span>
+    </div>
+  </form>
+  {% if added is not none %}<p class="flash">Queued {{ added }} link{{ '' if added == 1 else 's' }}.</p>{% endif %}
+</section>
+
+<section class="card">
+  <h2>Queue</h2>
+  <div id="jobs">{% include "_jobs.html" %}</div>
+</section>
+
+<section>
+  <form class="search" method="get" action="/">
+    <input type="search" name="q" value="{{ q }}" placeholder="Search titles, summaries, tags and transcripts">
+    {% if tag %}<input type="hidden" name="tag" value="{{ tag }}">{% endif %}
+    <button type="submit">Search</button>
+    {% if q or tag %}<a href="/" class="ghost-link">Clear</a>{% endif %}
+  </form>
+  {% if tags %}
+  <div class="tags">
+    {% for t, n in tags %}
+    <a class="tag {{ 'on' if t == tag }}" href="/?tag={{ t | urlencode }}{% if q %}&q={{ q | urlencode }}{% endif %}">{{ t }} <span>{{ n }}</span></a>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <h2>Catalog <span class="muted">{{ videos | length }}{% if q or tag %} of {{ total }}{% endif %} videos</span></h2>
+  {% for v in videos %}
+  <article class="video">
+    <a href="/video/{{ v.id }}"><img class="thumb" loading="lazy" src="https://i.ytimg.com/vi/{{ v.id }}/mqdefault.jpg" alt=""></a>
+    <div>
+      <h3><a href="/video/{{ v.id }}">{{ v.title }}</a></h3>
+      <p class="meta">{{ v.channel or 'unknown channel' }} · {{ v.upload_date or 'undated' }} · {{ v.duration | duration }} · captions: {{ v.caption_source }}</p>
+      {% if v.summary %}<p class="summary">{{ v.summary }}</p>{% endif %}
+      {% if v.tags %}<p class="tags small">{% for t in v.tags %}<a class="tag" href="/?tag={{ t | urlencode }}">{{ t }}</a>{% endfor %}</p>{% endif %}
+    </div>
+  </article>
+  {% else %}
+  <p class="muted">{{ 'No matches.' if q or tag else 'No videos yet. Paste a link above.' }}</p>
+  {% endfor %}
+</section>
+
+<section class="card subtle">
+  <p>Bookmarklet: drag this to your bookmarks bar, then click it on any YouTube page:
+    <a class="bookmarklet" href="javascript:location.href=location.protocol==='http:'&&location.host==='{{ request.url.netloc }}'?location.href:'{{ request.url.scheme }}://{{ request.url.netloc }}/add?url='+encodeURIComponent(location.href)">+ captions</a>
+  </p>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+  // Refresh the queue every few seconds while something is queued or running.
+  async function poll() {
+    const box = document.getElementById("jobs");
+    const list = box.querySelector(".jobs");
+    if (!list || list.dataset.active !== "yes") return;
+    const res = await fetch("/jobs");
+    box.innerHTML = await res.text();
+    const now = box.querySelector(".jobs");
+    if (!now || now.dataset.active !== "yes") location.reload();  // a job finished: refresh the catalog
+    else setTimeout(poll, 3000);
+  }
+  setTimeout(poll, 3000);
+</script>
+{% endblock %}

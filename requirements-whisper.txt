@@ -1,0 +1,3 @@
+faster-whisper>=1.1
+# PyAV 17+ dropped an argument faster-whisper still passes when decoding audio.
+av>=12,<17

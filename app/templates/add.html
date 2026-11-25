@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card add">
+  <form method="post" action="/add">
+    <label for="urls">Add this link to the catalog?</label>
+    <textarea id="urls" name="urls" rows="2">{{ url }}</textarea>
+    <div class="row"><button type="submit" autofocus>Add to catalog</button> <a href="/" class="ghost-link">Cancel</a></div>
+  </form>
+</section>
+{% endblock %}

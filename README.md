@@ -1,0 +1,84 @@
+# captions-collector
+
+Paste a YouTube link into a web page; the video goes into a searchable catalog
+(title, channel, URL, date, tags, short summary) and its captions are saved as a
+readable text file. Everything runs in Docker; nothing is installed on the Mac.
+
+## Start it
+
+```bash
+cp .env.example .env      # optional: add ANTHROPIC_API_KEY for real summaries
+docker compose up -d --build
+open http://localhost:8765
+```
+
+Stop with `docker compose down`. Your data stays in `./data`.
+
+## What it does with a link
+
+1. Reads the video's details with [yt-dlp](https://github.com/yt-dlp/yt-dlp).
+2. Takes the best caption track: captions written by a person in your language
+   first, then YouTube's auto-generated captions, then the video's own language.
+3. If a video has no captions at all, downloads the audio and transcribes it with
+   Whisper ([faster-whisper](https://github.com/SYSTRAN/faster-whisper), on CPU).
+   The model (~500 MB for `small`) downloads into `data/models` the first time.
+4. Writes a summary, key points, and tags. With `ANTHROPIC_API_KEY` set, Claude
+   writes them from the full transcript. Without it, the summary is the opening
+   of the YouTube description and the tags are YouTube's own.
+5. Saves `data/transcripts/<Channel>/<date> - <Title> [<id>].txt`, with the
+   details and summary at the top and the transcript in timestamped paragraphs.
+
+Playlist and channel links queue every video in them (up to `MAX_PLAYLIST_ITEMS`).
+Videos already in the catalog are skipped.
+
+## The web page
+
+- **Add**: paste one or many links. A queue shows each job as it runs.
+- **Search**: full-text over titles, summaries, tags, and transcripts. Click a tag
+  to filter.
+- **Video page**: key points, the transcript with timestamps that jump to that
+  moment on YouTube, and a form to edit the summary, tags, and notes. Your edits
+  are kept when a video is re-fetched.
+- **Bookmarklet** at the bottom of the main page: drag it to the bookmarks bar
+  and click it on any YouTube page to add that video.
+
+## Files in `data/`
+
+| Path | What |
+|---|---|
+| `transcripts/…/*.txt` | One text file per video |
+| `catalog.md` | Readable index of every video, newest first |
+| `catalog.json` | The same catalog as JSON |
+| `catalog.db` | SQLite database the app runs on |
+| `models/` | Whisper model cache |
+| `cookies.txt` | Optional: a Netscape cookie file, for age-restricted or members-only videos |
+
+## Settings
+
+All in `.env` (see `.env.example`): port, Claude key and model, caption
+languages, Whisper on or off and its model size, and playlist size. Set
+`WITH_WHISPER=0` and rebuild for an image without Whisper.
+
+## JSON API
+
+```text
+POST /api/videos        {"url": "..."}  -> {"job_id": n}
+GET  /api/jobs
+GET  /api/videos?q=&tag=
+GET  /api/videos/{id}   (includes the transcript)
+```
+
+## When YouTube downloads start failing
+
+YouTube changes often and yt-dlp catches up within days. Rebuild to get the
+newest yt-dlp:
+
+```bash
+docker compose build --pull --no-cache && docker compose up -d
+```
+
+## Tests
+
+```bash
+docker compose run --rm --no-deps captions-collector python -m pytest -q tests
+```

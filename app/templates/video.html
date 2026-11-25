@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}{{ v.title }} · captions-collector{% endblock %}
+{% block content %}
+<article class="detail">
+  <div class="detail-head">
+    <a href="{{ v.url }}" target="_blank" rel="noopener"><img class="thumb big" src="https://i.ytimg.com/vi/{{ v.id }}/mqdefault.jpg" alt=""></a>
+    <div>
+      <h1>{{ v.title }}</h1>
+      <p class="meta">
+        {% if v.channel_url %}<a href="{{ v.channel_url }}" target="_blank" rel="noopener">{{ v.channel }}</a>{% else %}{{ v.channel or 'unknown channel' }}{% endif %}
+        · {{ v.upload_date or 'undated' }} · {{ v.duration | duration }}
+        · <a href="{{ v.url }}" target="_blank" rel="noopener">watch on YouTube</a>
+      </p>
+      <p class="meta">Captions: {{ v.caption_source }}{% if v.caption_lang %} ({{ v.caption_lang }}){% endif %} · {{ v.word_count }} words · summary from {{ v.summary_source }}</p>
+      <p class="meta">File: <code>data/{{ v.transcript_path }}</code></p>
+      <div class="row">
+        <a class="button" href="/video/{{ v.id }}/transcript.txt" target="_blank">Open text file</a>
+        <a class="button ghost" href="/video/{{ v.id }}/transcript.txt?download=1">Download</a>
+        <form method="post" action="/video/{{ v.id }}/reprocess"><button class="ghost">Re-fetch</button></form>
+        <form method="post" action="/video/{{ v.id }}/delete" onsubmit="return confirm('Remove this video and its text file?')"><button class="ghost danger">Delete</button></form>
+      </div>
+    </div>
+  </div>
+
+  {% if v.key_points %}
+  <section class="card">
+    <h2>Key points</h2>
+    <ul class="points">{% for p in v.key_points %}<li>{{ p }}</li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <form method="post" action="/video/{{ v.id }}/edit" class="edit">
+      <label>Summary <textarea name="summary" rows="4">{{ v.summary or '' }}</textarea></label>
+      <label>Tags (comma separated) <input name="tags" value="{{ v.tags | join(', ') }}"></label>
+      <label>Notes <textarea name="notes" rows="2">{{ v.notes }}</textarea></label>
+      <div class="row"><button type="submit">Save</button></div>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Transcript</h2>
+    {% if v.transcript %}
+    <div class="transcript">
+      {% for para in v.transcript.split('\n\n') %}
+        {% set ts = para.split('] ', 1)[0][1:] if para.startswith('[') else '' %}
+        {% set parts = ts.split(':') | map('int') | list %}
+        {% set secs = (parts[0] * 3600 + parts[1] * 60 + parts[2]) if parts | length == 3 else ((parts[0] * 60 + parts[1]) if parts | length == 2 else 0) %}
+        <p>{% if ts %}<a class="ts" href="{{ v.url }}&t={{ secs }}s" target="_blank" rel="noopener">{{ ts }}</a> {{ para.split('] ', 1)[1] }}{% else %}{{ para }}{% endif %}</p>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="muted">No captions were available{{ ' and Whisper is off' if v.caption_source == 'none' }}.</p>
+    {% endif %}
+  </section>
+
+  {% if v.description %}
+  <details class="card"><summary>YouTube description</summary><pre class="desc">{{ v.description }}</pre></details>
+  {% endif %}
+</article>
+{% endblock %}
