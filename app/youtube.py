@@ -5,7 +5,7 @@ from datetime import datetime
 
 import yt_dlp
 
-from . import captions, config
+from . import captions, config, settings
 
 
 def _opts(**extra) -> dict:
@@ -15,7 +15,7 @@ def _opts(**extra) -> dict:
         "skip_download": True,
         "noplaylist": True,
         "extract_flat": "in_playlist",
-        "playlistend": config.MAX_PLAYLIST_ITEMS,
+        "playlistend": settings.get("max_playlist_items"),
     }
     if config.COOKIES_FILE.is_file():
         opts["cookiefile"] = str(config.COOKIES_FILE)
@@ -59,7 +59,7 @@ def playlist_urls(info: dict) -> list[str]:
         vid = entry.get("id")
         if vid and entry.get("ie_key", "Youtube") == "Youtube" and len(vid) == 11:
             urls.append(f"https://www.youtube.com/watch?v={vid}")
-    return urls[: config.MAX_PLAYLIST_ITEMS]
+    return urls[: settings.get("max_playlist_items")]
 
 
 def metadata(info: dict) -> dict:
@@ -81,7 +81,7 @@ def metadata(info: dict) -> dict:
 
 def fetch_captions(info: dict) -> tuple[str, str, list[captions.Segment]] | None:
     """Return (source, language, segments) from YouTube's captions, or None if there are none."""
-    track = captions.pick_track(info, config.CAPTION_LANGS)
+    track = captions.pick_track(info, settings.caption_langs())
     if not track:
         return None
     source, lang, formats = track

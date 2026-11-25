@@ -6,13 +6,14 @@ from urllib.parse import quote
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+from markupsafe import Markup, escape
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from . import captions, config, db, library, llm, subscriptions, summarize, transcribe, worker
+from . import captions, config, db, library, llm, settings, subscriptions, summarize, transcribe, worker
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -36,11 +37,20 @@ templates = Jinja2Templates(directory=HERE / "templates")
 templates.env.filters["duration"] = library.duration_text
 
 
+def _highlight(snippet: str) -> Markup:
+    """A search snippet with matched words in <mark>, everything else escaped."""
+    return Markup(str(escape(snippet or "")).replace(db.MATCH_START, "<mark>").replace(db.MATCH_END, "</mark>"))
+
+
+templates.env.filters["highlight"] = _highlight
+templates.env.filters["num"] = lambda x: (str(int(x)) if float(x).is_integer() else f"{x:g}") if x is not None else ""
+
+
 def _status() -> dict:
     return {
         "claude": summarize.enabled(),
         "whisper": transcribe.available(),
-        "langs": ", ".join(config.CAPTION_LANGS),
+        "langs": ", ".join(settings.caption_langs()),
     }
 
 
@@ -53,27 +63,31 @@ def _queue(text: str) -> int:
     return len(urls)
 
 
-# --- pages ------------------------------------------------------------------
+def _back(request: Request, fallback: str = "/") -> str:
+    """Where to send the browser after a form: back to the page it came from."""
+    referer = request.headers.get("referer") or ""
+    host = request.headers.get("host") or ""
+    return referer if host and f"//{host}/" in referer else fallback
+
+
+def _redirect(url: str) -> RedirectResponse:
+    return RedirectResponse(url, status_code=303)
+
+
+# --- catalog ----------------------------------------------------------------
 
 @app.get("/", response_class=HTMLResponse)
-def index(request: Request, q: str = "", tag: str = "", channel: str = "", added: int | None = None):
+def index(request: Request, q: str = "", tag: str = "", channel: str = "", sort: str = "",
+          added: int | None = None):
     with db.session() as conn:
-        videos = db.list_videos(conn, q=q, tag=tag, channel_id=channel)
-        jobs = db.recent_jobs(conn)
-        queued = db.queued_count(conn)
+        videos = db.list_videos(conn, q=q, tag=tag, channel_id=channel, sort=sort)
         tags = db.all_tags(conn)
+        creators = db.creators(conn)
         total = conn.execute("SELECT count(*) FROM videos").fetchone()[0]
-        channel_name = None
-        if channel:
-            row = conn.execute(
-                "SELECT channel FROM videos WHERE channel_url = ? LIMIT 1", (db.channel_url(channel),)
-            ).fetchone() or conn.execute(
-                "SELECT name AS channel FROM subscriptions WHERE channel_id = ?", (channel,)
-            ).fetchone()
-            channel_name = row["channel"] if row else channel
+    channel_name = next((c["name"] for c in creators if c["id"] == channel), channel)
     return templates.TemplateResponse(request, "index.html", {
-        "videos": videos, "jobs": jobs, "tags": tags, "q": q, "tag": tag,
-        "channel": channel, "channel_name": channel_name, "queued": queued,
+        "videos": videos, "tags": tags, "creators": creators, "q": q, "tag": tag,
+        "channel": channel, "channel_name": channel_name, "sort": sort, "sorts": db.SORTS,
         "total": total, "added": added, "status": _status(),
     })
 
@@ -81,7 +95,7 @@ def index(request: Request, q: str = "", tag: str = "", channel: str = "", added
 @app.post("/add")
 def add(urls: str = Form("")):
     count = _queue(urls)
-    return RedirectResponse(f"/?added={count}", status_code=303)
+    return _redirect(f"/?added={count}")
 
 
 @app.get("/add", response_class=HTMLResponse)
@@ -90,41 +104,134 @@ def add_page(request: Request, url: str = ""):
     return templates.TemplateResponse(request, "add.html", {"url": url})
 
 
-@app.get("/jobs", response_class=HTMLResponse)
-def jobs_fragment(request: Request):
+# --- queue ------------------------------------------------------------------
+
+@app.get("/queue", response_class=HTMLResponse)
+def queue_page(request: Request):
     with db.session() as conn:
-        jobs = db.recent_jobs(conn)
-        queued = db.queued_count(conn)
-    return templates.TemplateResponse(request, "_jobs.html", {"jobs": jobs, "queued": queued})
+        view = db.queue_view(conn)
+    return templates.TemplateResponse(request, "queue.html", {
+        **view, "paused": settings.get("queue_paused"), "delay": settings.get("job_delay_seconds"),
+    })
 
 
-# --- subscriptions ------------------------------------------------------------
+@app.get("/queue/live", response_class=HTMLResponse)
+def queue_live(request: Request):
+    """The changing part of the Queue page, refreshed every few seconds."""
+    with db.session() as conn:
+        view = db.queue_view(conn)
+    return templates.TemplateResponse(request, "_queue_live.html", {**view, "paused": settings.get("queue_paused")})
+
+
+@app.post("/queue/{action}")
+def queue_action(request: Request, action: str):
+    with db.session() as conn:
+        if action == "pause":
+            settings.save({"queue_paused": True})
+        elif action == "resume":
+            settings.save({"queue_paused": False})
+        elif action == "clear-waiting":
+            db.clear_waiting(conn)
+        elif action == "clear-failed":
+            db.clear_failed(conn)
+        elif action == "clear-finished":
+            db.clear_finished_jobs(conn)
+        else:
+            raise HTTPException(404, "Unknown action")
+    worker.wake()
+    return _redirect(_back(request, "/queue"))
+
+
+@app.post("/jobs/{job_id}/{action}")
+def job_action(request: Request, job_id: int, action: str):
+    with db.session() as conn:
+        if action == "retry":
+            db.set_job(conn, job_id, status="queued", message="retrying")
+        elif action == "remove":
+            db.remove_job(conn, job_id)
+        elif action == "first":
+            db.bump_job(conn, job_id)
+        else:
+            raise HTTPException(404, "Unknown action")
+    worker.wake()
+    return _redirect(_back(request, "/queue"))
+
+
+@app.get("/api/status")
+def api_status():
+    """Small summary for the header: what's running and how much is waiting."""
+    with db.session() as conn:
+        counts = {r["status"]: r["n"] for r in conn.execute("SELECT status, count(*) AS n FROM jobs GROUP BY status")}
+        running = conn.execute(db.JOB_SELECT + "WHERE j.status = 'running' LIMIT 1").fetchone()
+    return {
+        "paused": settings.get("queue_paused"),
+        "waiting": counts.get("queued", 0),
+        "failed": counts.get("error", 0),
+        "running": dict(running) if running else None,
+    }
+
+
+# --- following ----------------------------------------------------------------
+
+def _rule_form(form) -> dict:
+    """Rule fields from a submitted form. Unticked boxes are sent as hidden '0' inputs."""
+    raw = {}
+    for key in ("include_videos", "include_streams", "include_shorts", "back_mode",
+                "back_days", "back_count", "back_since"):
+        values = form.getlist(key)
+        if values:
+            raw[key] = values[-1]
+    return raw
+
 
 @app.get("/subscriptions", response_class=HTMLResponse)
-def subscriptions_page(request: Request, error: str = "", added: int | None = None):
+def subscriptions_page(request: Request, error: str = "", added: int | None = None,
+                       saved: int | None = None):
     with db.session() as conn:
         subs = db.list_subscriptions(conn)
+    for sub in subs:
+        sub["rule_text"] = subscriptions.describe(sub)
     return templates.TemplateResponse(request, "subscriptions.html", {
-        "subs": subs, "error": error, "added": added, "hours": config.SUBSCRIPTION_CHECK_HOURS,
+        "subs": subs, "error": error, "added": added, "saved": saved,
+        "hours": settings.get("check_hours"), "defaults": subscriptions.default_rules(),
+        "back_modes": settings.BACK_MODES,
     })
 
 
 @app.post("/subscriptions")
-def subscriptions_add(link: str = Form(""), past: bool = Form(False), videos: bool = Form(False),
-                      streams: bool = Form(False), shorts: bool = Form(False)):
-    if not (videos or streams or shorts):
-        return RedirectResponse("/subscriptions?error=" + quote("Pick at least one of videos, live streams or Shorts."), status_code=303)
+async def subscriptions_add(request: Request):
+    form = await request.form()
     try:
-        channel = subscriptions.resolve_channel(link)
-    except subscriptions.ChannelNotFound as exc:
-        return RedirectResponse("/subscriptions?error=" + quote(str(exc)), status_code=303)
+        rules = subscriptions.clean_rules(_rule_form(form))
+        channel = subscriptions.resolve_channel(str(form.get("link", "")))
+    except ValueError as exc:  # includes ChannelNotFound
+        return _redirect("/subscriptions?error=" + quote(str(exc)))
     with db.session() as conn:
-        sub_id = db.add_subscription(
-            conn, channel["channel_id"], channel["name"], channel["handle"],
-            include_videos=videos, include_streams=streams, include_shorts=shorts, backfill=past,
-        )
+        sub_id, created = db.add_subscription(conn, channel["channel_id"], channel["name"], channel["handle"], rules)
+    if not created:
+        return _redirect("/subscriptions?error=" + quote(f"You already follow {channel['name']}. Use Edit below to change what's collected."))
     subscriptions.wake()
-    return RedirectResponse(f"/subscriptions?added={sub_id}", status_code=303)
+    return _redirect(f"/subscriptions?added={sub_id}")
+
+
+@app.post("/subscriptions/{sub_id}/edit")
+async def subscriptions_edit(request: Request, sub_id: int):
+    form = await request.form()
+    with db.session() as conn:
+        sub = db.get_subscription(conn, sub_id)
+        if not sub:
+            raise HTTPException(404, "No such subscription")
+        try:
+            rules = subscriptions.clean_rules(_rule_form(form), base=sub)
+        except ValueError as exc:
+            return _redirect("/subscriptions?error=" + quote(str(exc)))
+        changed = any(rules[k] != sub[k] for k in rules)
+        if changed:
+            # List the whole channel again on the next check to apply the new rules.
+            db.update_subscription(conn, sub_id, **rules, needs_full=1, status="new",
+                                   message="settings changed; rechecking")
+    subscriptions.wake()
+    return _redirect(f"/subscriptions?saved={sub_id}")
 
 
 @app.post("/subscriptions/{sub_id}/{action}")
@@ -143,23 +250,44 @@ def subscriptions_action(sub_id: int, action: str):
         else:
             raise HTTPException(404, "Unknown action")
     subscriptions.wake()
-    return RedirectResponse("/subscriptions", status_code=303)
+    return _redirect("/subscriptions")
 
 
-@app.post("/jobs/clear")
-def jobs_clear():
-    with db.session() as conn:
-        db.clear_finished_jobs(conn)
-    return RedirectResponse("/", status_code=303)
+# --- settings ---------------------------------------------------------------
+
+@app.get("/settings", response_class=HTMLResponse)
+def settings_page(request: Request, saved: int | None = None):
+    groups: dict[str, list] = {}
+    for item in settings.SETTINGS:
+        groups.setdefault(item.group, []).append(item)
+    values = settings.all_values()
+    return templates.TemplateResponse(request, "settings.html", {
+        "groups": groups, "values": values, "saved": saved,
+        "key_hint": settings.masked(values["anthropic_api_key"]),
+    })
 
 
-@app.post("/jobs/{job_id}/retry")
-def job_retry(job_id: int):
-    with db.session() as conn:
-        db.set_job(conn, job_id, status="queued", message="retrying")
+@app.post("/settings")
+async def settings_save(request: Request):
+    form = await request.form()
+    values = {}
+    for item in settings.SETTINGS:
+        got = form.getlist(item.key)
+        if got:
+            values[item.key] = got[-1]
+    if form.get("clear_api_key"):
+        settings.reset("anthropic_api_key")
+        values.pop("anthropic_api_key", None)
+    try:
+        settings.save(values)
+    except ValueError:
+        raise HTTPException(422, "One of the numbers isn't a number")
     worker.wake()
-    return RedirectResponse("/", status_code=303)
+    subscriptions.wake()
+    return _redirect("/settings?saved=1")
 
+
+# --- videos -----------------------------------------------------------------
 
 def _video_or_404(conn, video_id: str) -> dict:
     video = db.get_video(conn, video_id)

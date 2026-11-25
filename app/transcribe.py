@@ -7,15 +7,15 @@ from pathlib import Path
 
 import yt_dlp
 
-from . import config
+from . import config, settings
 
 log = logging.getLogger(__name__)
-_model = None
+_models: dict = {}
 _lock = threading.Lock()
 
 
 def available() -> bool:
-    if not config.WHISPER_ENABLED:
+    if not settings.get("whisper_enabled"):
         return False
     try:
         import faster_whisper  # noqa: F401
@@ -25,20 +25,18 @@ def available() -> bool:
 
 
 def _get_model():
-    global _model
+    name = settings.get("whisper_model")
     with _lock:
-        if _model is None:
+        if name not in _models:
             from faster_whisper import WhisperModel
 
-            log.info("loading whisper model %s", config.WHISPER_MODEL)
+            log.info("loading whisper model %s", name)
             config.MODELS_DIR.mkdir(parents=True, exist_ok=True)
-            _model = WhisperModel(
-                config.WHISPER_MODEL,
-                device="cpu",
-                compute_type="int8",
-                download_root=str(config.MODELS_DIR),
+            _models.clear()  # keep one model in memory
+            _models[name] = WhisperModel(
+                name, device="cpu", compute_type="int8", download_root=str(config.MODELS_DIR),
             )
-        return _model
+        return _models[name]
 
 
 def transcribe(url: str) -> tuple[str, list[tuple[float, str]]]:

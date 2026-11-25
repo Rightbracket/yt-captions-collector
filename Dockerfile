@@ -21,6 +21,7 @@ RUN pip install -r requirements.txt \
 # when YouTube changes something and downloads start failing.
 COPY app ./app
 COPY tests ./tests
+COPY pytest.ini ./
 
 RUN useradd --create-home --uid 1000 collector && mkdir -p /data && chown collector /data
 USER collector

@@ -1,0 +1,21 @@
+{# The "what to collect from this creator" fields, shared by the Follow and Edit forms. #}
+{% macro rule_fields(r, modes, prefix) %}
+<fieldset class="rules" data-rules>
+  <legend>Past videos to collect</legend>
+  <div class="rule-line">
+    <select name="back_mode" data-mode>
+      {% for value, label in modes %}<option value="{{ value }}" {{ 'selected' if value == r.back_mode }}>{{ label }}</option>{% endfor %}
+    </select>
+    <span data-show="days">N = <input type="number" name="back_days" min="1" max="36500" value="{{ r.back_days }}" class="num"> days</span>
+    <span data-show="count">N = <input type="number" name="back_count" min="1" max="10000" value="{{ r.back_count }}" class="num"> videos</span>
+    <span data-show="since"><input type="date" name="back_since" value="{{ r.back_since or '' }}"></span>
+  </div>
+  <p class="muted small">New uploads after you follow are always collected.</p>
+  <p class="legend">Kinds of video</p>
+  <div class="rule-line">
+    {% for key, label in (('include_videos', 'Videos'), ('include_streams', 'Past live streams'), ('include_shorts', 'Shorts')) %}
+    <label class="check"><input type="hidden" name="{{ key }}" value="0"><input type="checkbox" name="{{ key }}" value="1" {{ 'checked' if r[key] }}> {{ label }}</label>
+    {% endfor %}
+  </div>
+</fieldset>
+{% endmacro %}

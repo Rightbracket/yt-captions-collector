@@ -6,7 +6,7 @@ import time
 
 import yt_dlp
 
-from . import captions, config, db, library, summarize, transcribe, youtube
+from . import captions, db, library, settings, summarize, transcribe, youtube
 
 log = logging.getLogger(__name__)
 _wake = threading.Event()
@@ -40,6 +40,10 @@ def _backfill_titles() -> None:
 def _loop() -> None:
     _backfill_titles()
     while True:
+        if settings.get("queue_paused"):
+            _wake.wait(timeout=5)
+            _wake.clear()
+            continue
         with db.session() as conn:
             job = db.next_job(conn)
         if job is None:
@@ -53,7 +57,7 @@ def _loop() -> None:
             with db.session() as conn:
                 db.set_job(conn, job["id"], status="error", message=_short_error(exc))
         if job.get("priority"):
-            time.sleep(config.JOB_DELAY_SECONDS)
+            time.sleep(settings.get("job_delay_seconds"))
 
 
 def _short_error(exc: Exception) -> str:
@@ -82,27 +86,40 @@ def _queue_many(job: dict, urls: list[str], label: str, note: str = "") -> None:
     wake()
 
 
-def _collect_channel(job: dict) -> None:
-    """A channel link pasted in the add box: collect its latest videos and live streams once."""
+def _follow_channel(job: dict) -> None:
+    """A channel link pasted in the add box: follow that creator.
+
+    Same as the Following page with its defaults: their back catalog, videos and
+    past live streams, then new uploads as they appear.
+    """
     from . import subscriptions  # imported here: subscriptions imports this module
 
     _progress(job["id"], "reading the channel")
     channel = subscriptions.resolve_channel(job["url"])
     with db.session() as conn:
         db.set_job(conn, job["id"], title=f"{channel['name']} (channel)")
-    listed = []
-    for tab in ("videos", "streams"):
-        listed += subscriptions.list_tab(channel["channel_id"], tab, config.MAX_PLAYLIST_ITEMS)
-    listed = listed[: config.MAX_PLAYLIST_ITEMS]
-    urls = [f"https://www.youtube.com/watch?v={vid}" for vid, _ in reversed(listed)]
-    _queue_many(job, urls, f"channel {channel['name']}",
-                " (to keep collecting their new uploads, follow them on the Following page)")
+        already = conn.execute(
+            "SELECT 1 FROM subscriptions WHERE channel_id = ?", (channel["channel_id"],)
+        ).fetchone()
+        sub_id, _ = db.add_subscription(
+            conn, channel["channel_id"], channel["name"], channel["handle"], subscriptions.default_rules(),
+        )
+    if already:
+        message = f"already following {channel['name']}"
+    else:
+        _progress(job["id"], "listing their videos")
+        subscriptions.check(sub_id)
+        with db.session() as conn:
+            result = db.get_subscription(conn, sub_id)["message"]
+        message = f"now following {channel['name']}: {result}"
+    with db.session() as conn:
+        db.set_job(conn, job["id"], status="done", message=message)
 
 
 def process(job: dict) -> None:
     job_id = job["id"]
     if youtube.is_channel_url(job["url"]):
-        _collect_channel(job)
+        _follow_channel(job)
         return
 
     _progress(job_id, "reading video details")

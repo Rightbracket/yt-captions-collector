@@ -32,7 +32,8 @@ def _row(video: dict) -> dict:
         "summary": video["summary"] or "",
     }
     if "snippet" in video:
-        row["match"] = video["snippet"] or ""
+        # Matched words in **bold**, as in Markdown.
+        row["match"] = (video["snippet"] or "").replace(db.MATCH_START, "**").replace(db.MATCH_END, "**")
     return row
 
 

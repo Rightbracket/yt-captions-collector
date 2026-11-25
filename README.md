@@ -28,29 +28,46 @@ Stop with `docker compose down`. Your data stays in `./data`.
 5. Saves `data/transcripts/<Channel>/<date> - <Title> [<id>].txt`, with the
    details and summary at the top and the transcript in timestamped paragraphs.
 
-Playlist and channel links queue every video in them (up to `MAX_PLAYLIST_ITEMS`).
+Playlist links queue every video in them (up to `MAX_PLAYLIST_ITEMS`). Channel links follow
+the creator (see below).
 Videos already in the catalog are skipped.
 
 ## Following creators
 
-On the **Following** page, paste a channel link, an @handle, or any video from
-that creator. The app then:
+Paste a channel link (like `https://www.youtube.com/@3blue1brown`) into the add
+box or the bookmarklet, or use the **Following** page, which also takes an
+@handle or any video from that creator and lets you choose what to collect.
 
-- collects everything they've already posted (on by default; untick
-  "Also collect everything they've already posted" to only collect new uploads),
-- checks the channel every 6 hours (`SUBSCRIPTION_CHECK_HOURS`) and collects
-  each new upload,
-- collects videos and past live streams by default, and Shorts if you tick them.
+For each creator you choose how far back to go into their past videos: the last
+N days (default: one year), their latest N videos, everything since a date,
+everything, or nothing old. New uploads after you follow are always collected.
+You also choose videos, past live streams, and Shorts (Shorts are off by
+default). Change any of this later with "Edit what's collected": going further
+back queues the extra videos, and going less far takes waiting ones back out.
 
-Links you add by hand always go ahead of followed-channel videos in the queue,
-and followed videos are spaced `JOB_DELAY_SECONDS` apart so a large back catalog
-doesn't hammer YouTube. A video you delete is not collected again. Each creator
-can be checked now, paused, or unfollowed; unfollowing keeps what's already
-collected. Click a creator's name to see only their videos.
+Creators are checked for new uploads every 6 hours by default. Links you add
+yourself always go ahead of followed-creator videos in the queue, and
+followed-creator videos are spaced a few seconds apart so a big back catalog
+doesn't get you blocked by YouTube. A video you delete is not collected again.
+
+Upload dates in YouTube's channel listings are approximate ("3 weeks ago"), so
+date limits are exact to about a day for recent videos and to about a month for
+videos years old.
+
+## Settings
+
+The **Settings** page controls how the whole app behaves, and changes apply right
+away: how often creators are checked and the defaults for new follows, pausing
+the queue and the pause between followed videos, caption languages, Whisper on
+or off and its model, and Claude summaries (API key, model, effort). The values
+in `.env` are the starting point; anything saved on the page wins.
 
 ## The web page
 
-- **Add**: paste one or many links. A queue shows each job as it runs.
+- **Catalog**: paste one or many links to add them. Search, filter by creator or
+  tag, and sort.
+- **Queue**: what's being processed, what's waiting (remove an item, or move it
+  to the front), and what failed (retry). Pause and resume the whole queue.
 - **Search**: full-text over titles, summaries, tags, and transcripts. Click a tag
   to filter.
 - **Video page**: key points, the transcript with timestamps that jump to that

@@ -8,7 +8,7 @@ import json
 import logging
 import re
 
-from . import config
+from . import settings
 
 log = logging.getLogger(__name__)
 
@@ -36,7 +36,7 @@ SYSTEM = (
 
 
 def enabled() -> bool:
-    return bool(config.ANTHROPIC_API_KEY)
+    return bool(settings.get("summaries_enabled") and settings.get("anthropic_api_key"))
 
 
 def summarize(video: dict, transcript: str) -> dict:
@@ -52,7 +52,7 @@ def summarize(video: dict, transcript: str) -> dict:
 def _claude(video: dict, transcript: str) -> dict:
     import anthropic
 
-    client = anthropic.Anthropic(api_key=config.ANTHROPIC_API_KEY)
+    client = anthropic.Anthropic(api_key=settings.get("anthropic_api_key"))
     prompt = (
         f"Title: {video['title']}\n"
         f"Channel: {video.get('channel') or 'unknown'}\n"
@@ -61,13 +61,13 @@ def _claude(video: dict, transcript: str) -> dict:
         f"Transcript:\n{transcript}"
     )
     response = client.beta.messages.create(
-        model=config.SUMMARY_MODEL,
+        model=settings.get("summary_model"),
         max_tokens=16000,
         betas=["server-side-fallback-2026-07-01"],
         fallbacks="default",
         system=SYSTEM,
         output_config={
-            "effort": config.SUMMARY_EFFORT,
+            "effort": settings.get("summary_effort"),
             "format": {"type": "json_schema", "schema": SCHEMA},
         },
         messages=[{"role": "user", "content": prompt}],

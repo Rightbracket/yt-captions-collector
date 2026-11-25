@@ -36,7 +36,7 @@ def test_video_list_is_a_table(llm):
 def test_search_returns_matching_passage(llm):
     data = decode(body(llm.search(q="hinge")))
     assert [v["id"] for v in data["videos"]] == ["abc123"]
-    assert "[hinge]" in data["videos"][0]["match"]
+    assert "**hinge**" in data["videos"][0]["match"]
 
 
 def test_one_video_with_transcript(llm):

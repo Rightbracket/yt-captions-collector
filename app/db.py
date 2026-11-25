@@ -52,7 +52,12 @@ CREATE TABLE IF NOT EXISTS subscriptions (
     include_videos  INTEGER NOT NULL DEFAULT 1,
     include_streams INTEGER NOT NULL DEFAULT 1,    -- past live streams
     include_shorts  INTEGER NOT NULL DEFAULT 0,
-    backfill        INTEGER NOT NULL DEFAULT 1,    -- 1: collect the back catalog too
+    backfill        INTEGER NOT NULL DEFAULT 1,    -- legacy, replaced by back_mode
+    back_mode       TEXT NOT NULL DEFAULT 'days',  -- days | count | since | all | none
+    back_days       INTEGER NOT NULL DEFAULT 365,
+    back_count      INTEGER NOT NULL DEFAULT 50,
+    back_since      TEXT,                          -- YYYY-MM-DD
+    needs_full      INTEGER NOT NULL DEFAULT 1,    -- list whole channel on next check
     active          INTEGER NOT NULL DEFAULT 1,
     status          TEXT NOT NULL DEFAULT 'new',   -- new | checking | ok | error
     message         TEXT NOT NULL DEFAULT '',
@@ -60,12 +65,18 @@ CREATE TABLE IF NOT EXISTS subscriptions (
     created_at      TEXT NOT NULL
 );
 
--- Every video a subscription has ever listed, so a video you delete from the
--- catalog is not collected again on the next check.
+-- Every video a subscription has queued (or found already collected), so a
+-- video you delete from the catalog is not collected again on the next check.
 CREATE TABLE IF NOT EXISTS subscription_seen (
     subscription_id INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
     video_id        TEXT NOT NULL,
+    published       INTEGER,                       -- approximate upload time (unix)
     PRIMARY KEY (subscription_id, video_id)
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS videos_fts USING fts5(
@@ -97,6 +108,26 @@ def session():
         conn.close()
 
 
+def _add_column(conn, table: str, column: str, decl: str) -> bool:
+    columns = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+    if column in columns:
+        return False
+    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+    return True
+
+
+def _migrate_subscriptions(conn) -> None:
+    """Bring subscriptions made by earlier versions up to date."""
+    if _add_column(conn, "subscriptions", "back_mode", "TEXT NOT NULL DEFAULT 'days'"):
+        # Earlier versions had only "back catalog: yes/no".
+        conn.execute("UPDATE subscriptions SET back_mode = CASE backfill WHEN 1 THEN 'all' ELSE 'none' END")
+    _add_column(conn, "subscriptions", "back_days", "INTEGER NOT NULL DEFAULT 365")
+    _add_column(conn, "subscriptions", "back_count", "INTEGER NOT NULL DEFAULT 50")
+    _add_column(conn, "subscriptions", "back_since", "TEXT")
+    _add_column(conn, "subscriptions", "needs_full", "INTEGER NOT NULL DEFAULT 0")
+    _add_column(conn, "subscription_seen", "published", "INTEGER")
+
+
 def init() -> None:
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     with session() as conn:
@@ -106,6 +137,7 @@ def init() -> None:
             conn.execute("ALTER TABLE jobs ADD COLUMN title TEXT")
         if "priority" not in columns:  # 0: added by you, 1: from a subscription
             conn.execute("ALTER TABLE jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 0")
+        _migrate_subscriptions(conn)
         conn.execute(
             "UPDATE subscriptions SET status='new', message='restarted' WHERE status='checking'"
         )
@@ -209,14 +241,25 @@ def _fts_query(text: str) -> str:
     return " ".join(f'"{w}"' for w in words if w)
 
 
-def list_videos(conn, q: str = "", tag: str = "", channel_id: str = "") -> list[dict]:
+MATCH_START, MATCH_END = "\x02", "\x03"
+
+SORTS = {
+    "added": ("Recently added", "v.added_at DESC"),
+    "newest": ("Newest on YouTube", "v.upload_date DESC, v.added_at DESC"),
+    "oldest": ("Oldest on YouTube", "v.upload_date ASC, v.added_at DESC"),
+    "title": ("Title", "lower(v.title)"),
+    "longest": ("Longest", "v.duration DESC"),
+}
+
+
+def list_videos(conn, q: str = "", tag: str = "", channel_id: str = "", sort: str = "") -> list[dict]:
     """Videos newest first, or by relevance when searching.
 
-    A search also returns `snippet`: the best-matching stretch of the transcript
-    with the matched words in [brackets].
+    A search also returns `snippet`: the best-matching stretch of the transcript,
+    with each matched word between MATCH_START and MATCH_END.
     """
     sql = (
-        "SELECT v.*, snippet(videos_fts, 5, '[', ']', ' … ', 32) AS snippet FROM videos v"
+        "SELECT v.*, snippet(videos_fts, 5, char(2), char(3), ' … ', 32) AS snippet FROM videos v"
         if q.strip() else "SELECT v.* FROM videos v"
     )
     params: list = []
@@ -233,8 +276,20 @@ def list_videos(conn, q: str = "", tag: str = "", channel_id: str = "") -> list[
         params.append(channel_url(channel_id))
     if where:
         sql += " WHERE " + " AND ".join(where)
-    sql += " ORDER BY bm25(videos_fts), v.added_at DESC" if q.strip() else " ORDER BY v.added_at DESC"
+    if sort in SORTS:
+        sql += " ORDER BY " + SORTS[sort][1]
+    else:  # best match when searching, otherwise newest added
+        sql += " ORDER BY bm25(videos_fts), v.added_at DESC" if q.strip() else " ORDER BY v.added_at DESC"
     return [video_dict(r) for r in conn.execute(sql, params).fetchall()]
+
+
+def creators(conn) -> list[dict]:
+    """Every channel in the catalog with its video count, for the creator filter."""
+    rows = conn.execute(
+        "SELECT channel, channel_url, count(*) AS n FROM videos WHERE channel_url LIKE '%/channel/%' "
+        "GROUP BY channel_url ORDER BY lower(channel)"
+    ).fetchall()
+    return [{"name": r["channel"], "id": r["channel_url"].rsplit("/", 1)[1], "n": r["n"]} for r in rows]
 
 
 def all_tags(conn) -> list[tuple[str, int]]:
@@ -338,29 +393,66 @@ def jobs_missing_title(conn) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def queue_view(conn, waiting_limit: int = 100) -> dict:
+    """Everything the Queue page shows."""
+    def rows(where: str, order: str, limit: int | None = None, params=()):
+        sql = JOB_SELECT + f"WHERE {where} ORDER BY {order}" + (f" LIMIT {int(limit)}" if limit else "")
+        return [dict(r) for r in conn.execute(sql, params)]
+
+    counts = {r["status"]: r["n"] for r in conn.execute("SELECT status, count(*) AS n FROM jobs GROUP BY status")}
+    return {
+        "running": rows("j.status = 'running'", "j.id"),
+        "waiting": rows("j.status = 'queued'", "j.priority, j.id", waiting_limit),
+        "failed": rows("j.status = 'error'", "j.updated_at DESC"),
+        "finished": rows("j.status = 'done'", "j.updated_at DESC, j.id DESC", 20),
+        "counts": counts,
+    }
+
+
+def remove_job(conn, job_id: int) -> None:
+    conn.execute("DELETE FROM jobs WHERE id = ? AND status != 'running'", (job_id,))
+
+
+def bump_job(conn, job_id: int) -> None:
+    """Move a waiting job to the front of the queue."""
+    conn.execute("UPDATE jobs SET priority = -1, updated_at = ? WHERE id = ? AND status = 'queued'",
+                 (now(), job_id))
+
+
+def clear_waiting(conn) -> int:
+    return conn.execute("DELETE FROM jobs WHERE status = 'queued'").rowcount
+
+
+def clear_failed(conn) -> int:
+    return conn.execute("DELETE FROM jobs WHERE status = 'error'").rowcount
+
+
 def clear_finished_jobs(conn) -> None:
     conn.execute("DELETE FROM jobs WHERE status IN ('done', 'error')")
 
 
 # --- subscriptions ----------------------------------------------------------
 
+SUB_FIELDS = ("include_videos", "include_streams", "include_shorts",
+              "back_mode", "back_days", "back_count", "back_since")
+
+
 def channel_url(channel_id: str) -> str:
     return f"https://www.youtube.com/channel/{channel_id}"
 
 
-def add_subscription(conn, channel_id: str, name: str, handle: str | None, *,
-                     include_videos: bool, include_streams: bool, include_shorts: bool,
-                     backfill: bool) -> int:
+def add_subscription(conn, channel_id: str, name: str, handle: str | None, rules: dict) -> tuple[int, bool]:
+    """Follow a channel with the given rules. Returns (id, created)."""
     existing = conn.execute("SELECT id FROM subscriptions WHERE channel_id = ?", (channel_id,)).fetchone()
     if existing:
-        return existing["id"]
+        return existing["id"], False
+    values = {k: rules[k] for k in SUB_FIELDS}
+    columns = ["channel_id", "name", "handle", "created_at", *values]
     cur = conn.execute(
-        "INSERT INTO subscriptions (channel_id, name, handle, include_videos, include_streams, "
-        "include_shorts, backfill, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (channel_id, name, handle, int(include_videos), int(include_streams), int(include_shorts),
-         int(backfill), now()),
+        f"INSERT INTO subscriptions ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)})",
+        [channel_id, name, handle, now(), *values.values()],
     )
-    return cur.lastrowid
+    return cur.lastrowid, True
 
 
 def get_subscription(conn, sub_id: int) -> dict | None:
@@ -388,27 +480,49 @@ def update_subscription(conn, sub_id: int, **fields) -> None:
     )
 
 
+def _watch(video_id_sql: str) -> str:
+    return f"'https://www.youtube.com/watch?v=' || {video_id_sql}"
+
+
+def drop_waiting(conn, sub_id: int, video_ids: list[str]) -> int:
+    """Take videos of this subscription out of the queue (if not started) and forget them."""
+    dropped = 0
+    for vid in video_ids:
+        removed = conn.execute(
+            "DELETE FROM jobs WHERE status = 'queued' AND priority = 1 AND url = ?",
+            (f"https://www.youtube.com/watch?v={vid}",),
+        ).rowcount
+        if removed:  # only forget videos we took back; collected ones stay remembered
+            conn.execute("DELETE FROM subscription_seen WHERE subscription_id = ? AND video_id = ?",
+                         (sub_id, vid))
+            dropped += 1
+    return dropped
+
+
 def delete_subscription(conn, sub_id: int) -> None:
     """Stop following a channel. Videos already collected stay; queued ones are dropped."""
     conn.execute(
         "DELETE FROM jobs WHERE status = 'queued' AND priority = 1 AND url IN ("
-        "  SELECT 'https://www.youtube.com/watch?v=' || video_id FROM subscription_seen "
-        "  WHERE subscription_id = ?)",
+        f"  SELECT {_watch('video_id')} FROM subscription_seen WHERE subscription_id = ?)",
         (sub_id,),
     )
     conn.execute("DELETE FROM subscription_seen WHERE subscription_id = ?", (sub_id,))
     conn.execute("DELETE FROM subscriptions WHERE id = ?", (sub_id,))
 
 
-def seen_ids(conn, sub_id: int) -> set[str]:
-    rows = conn.execute("SELECT video_id FROM subscription_seen WHERE subscription_id = ?", (sub_id,))
-    return {r["video_id"] for r in rows}
+def seen(conn, sub_id: int) -> dict[str, int | None]:
+    rows = conn.execute(
+        "SELECT video_id, published FROM subscription_seen WHERE subscription_id = ?", (sub_id,)
+    )
+    return {r["video_id"]: r["published"] for r in rows}
 
 
-def mark_seen(conn, sub_id: int, video_ids) -> None:
+def mark_seen(conn, sub_id: int, videos) -> None:
+    """videos: iterable of (video_id, published)."""
     conn.executemany(
-        "INSERT OR IGNORE INTO subscription_seen (subscription_id, video_id) VALUES (?, ?)",
-        [(sub_id, vid) for vid in video_ids],
+        "INSERT INTO subscription_seen (subscription_id, video_id, published) VALUES (?, ?, ?) "
+        "ON CONFLICT(subscription_id, video_id) DO UPDATE SET published = excluded.published",
+        [(sub_id, vid, published) for vid, published in videos],
     )
 
 

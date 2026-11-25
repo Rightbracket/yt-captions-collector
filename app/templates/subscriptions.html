@@ -1,61 +1,67 @@
 {% extends "base.html" %}
+{% from "_rules.html" import rule_fields %}
 {% block title %}Following · YT Captions Collector{% endblock %}
 {% block content %}
-<section class="card add">
-  <form method="post" action="/subscriptions" id="follow">
-    <label for="link">Follow a creator: paste their channel link, @handle, or any of their videos</label>
-    <input id="link" name="link" class="text" placeholder="https://www.youtube.com/@3blue1brown" required autofocus>
-    <div class="options">
-      <label class="check"><input type="checkbox" name="past" value="true" checked> Also collect everything they've already posted</label>
-      <span class="muted">Collect:</span>
-      <label class="check"><input type="checkbox" name="videos" value="true" checked> Videos</label>
-      <label class="check"><input type="checkbox" name="streams" value="true" checked> Past live streams</label>
-      <label class="check"><input type="checkbox" name="shorts" value="true"> Shorts</label>
-    </div>
-    <div class="row">
+<div class="page-head"><h1>Following</h1></div>
+<p class="muted">Creators you follow are checked for new uploads every {{ hours | num }} hours. Change that and the defaults below in <a href="/settings">Settings</a>.</p>
+
+{% if error %}<p class="banner error">{{ error }}</p>{% endif %}
+{% if added %}<p class="banner ok">Following. Their videos are being listed now and will show up in the <a href="/queue">queue</a> shortly.</p>{% endif %}
+{% if saved %}<p class="banner ok">Saved. The creator is being re-checked with the new settings; anything no longer wanted is taken back out of the queue.</p>{% endif %}
+
+<section class="card">
+  <form method="post" action="/subscriptions">
+    <label for="link">Follow a creator</label>
+    <div class="row tight">
+      <input id="link" name="link" class="text grow" placeholder="Channel link, @handle, or any of their videos" required {{ 'autofocus' if not subs }}>
       <button type="submit">Follow</button>
-      <span class="muted">New uploads are checked every {{ hours | round(1) | replace('.0', '') }} hours. Links you add by hand always go ahead of these in the queue.</span>
     </div>
+    {{ rule_fields(defaults, back_modes, 'new') }}
   </form>
-  {% if error %}<p class="flash error">{{ error }}</p>{% endif %}
-  {% if added %}<p class="flash">Following. Their videos are being listed now and will appear in the queue shortly.</p>{% endif %}
 </section>
 
 <section>
-  <h2>Following <span class="muted">{{ subs | length }}</span></h2>
+  <h2>{{ subs | length }} creator{{ '' if subs | length == 1 else 's' }}</h2>
   {% for s in subs %}
-  <article class="sub {{ 'paused' if not s.active }}">
-    <div class="sub-main">
-      <h3><a href="/?channel={{ s.channel_id }}">{{ s.name }}</a>
-        {% if s.handle %}<a class="muted" href="https://www.youtube.com/{{ s.handle }}" target="_blank" rel="noopener">{{ s.handle }}</a>{% endif %}
-        {% if not s.active %}<span class="badge">paused</span>{% endif %}
-      </h3>
-      <p class="meta">
-        {{ s.collected }} in your catalog{% if s.waiting %} · {{ s.waiting }} waiting in the queue{% endif %}
-        · collects {{ [s.include_videos and 'videos', s.include_streams and 'live streams', s.include_shorts and 'Shorts'] | select | join(', ') }}
-        · {{ 'with' if s.backfill else 'without' }} back catalog
-      </p>
-      <p class="meta">
-        {% if s.status == 'checking' %}<span class="spinner"></span> Checking now…
-        {% elif s.status == 'error' %}<span class="err">Last check failed:</span> {{ s.message }}
-        {% elif s.last_checked %}Checked <time datetime="{{ s.last_checked }}">{{ s.last_checked }}</time>: {{ s.message }}
-        {% else %}Waiting for the first check…{% endif %}
-      </p>
+  <article class="sub {{ 'paused' if not s.active }}" id="sub-{{ s.id }}">
+    <div class="sub-top">
+      <div class="sub-main">
+        <h3><a href="/?channel={{ s.channel_id }}" title="Show their videos in the catalog">{{ s.name }}</a>
+          {% if s.handle %}<a class="muted handle" href="https://www.youtube.com/{{ s.handle }}" target="_blank" rel="noopener">{{ s.handle }} ↗</a>{% endif %}
+          {% if not s.active %}<span class="badge">paused</span>{% endif %}
+        </h3>
+        <p class="meta">
+          <strong>{{ s.collected }}</strong> in your catalog{% if s.waiting %} · <a href="/queue">{{ s.waiting }} waiting</a>{% endif %}
+          · collecting {{ s.rule_text }} plus new uploads
+          · {{ [s.include_videos and 'videos', s.include_streams and 'live streams', s.include_shorts and 'Shorts'] | select | join(', ') }}
+        </p>
+        <p class="meta">
+          {% if s.status == 'checking' %}<span class="spinner"></span> Checking now…
+          {% elif s.status == 'error' %}<span class="err">Last check failed:</span> {{ s.message }}
+          {% elif s.status == 'new' %}<span class="spinner"></span> Check coming up…
+          {% elif s.last_checked %}Checked <time datetime="{{ s.last_checked }}">{{ s.last_checked }}</time>: {{ s.message }}
+          {% endif %}
+        </p>
+      </div>
+      <div class="sub-actions">
+        <form method="post" action="/subscriptions/{{ s.id }}/check"><button class="small ghost" {{ 'disabled' if s.status in ('checking', 'new') }}>Check now</button></form>
+        <form method="post" action="/subscriptions/{{ s.id }}/{{ 'pause' if s.active else 'resume' }}"><button class="small ghost">{{ 'Pause' if s.active else 'Resume' }}</button></form>
+        <form method="post" action="/subscriptions/{{ s.id }}/delete"
+              onsubmit="return confirm('Stop following {{ s.name | e }}? Videos already collected stay in your catalog; ones still waiting are taken out of the queue.')">
+          <button class="small ghost danger">Unfollow</button></form>
+      </div>
     </div>
-    <div class="sub-actions">
-      <form method="post" action="/subscriptions/{{ s.id }}/check"><button class="small ghost" {{ 'disabled' if s.status == 'checking' }}>Check now</button></form>
-      {% if s.active %}
-      <form method="post" action="/subscriptions/{{ s.id }}/pause"><button class="small ghost">Pause</button></form>
-      {% else %}
-      <form method="post" action="/subscriptions/{{ s.id }}/resume"><button class="small ghost">Resume</button></form>
-      {% endif %}
-      <form method="post" action="/subscriptions/{{ s.id }}/delete"
-            onsubmit="return confirm('Stop following {{ s.name | e }}? Videos already collected stay in your catalog; ones still waiting in the queue are dropped.')">
-        <button class="small ghost danger">Unfollow</button></form>
-    </div>
+    <details class="edit-sub" {{ 'open' if saved == s.id }}>
+      <summary>Edit what's collected</summary>
+      <form method="post" action="/subscriptions/{{ s.id }}/edit">
+        {{ rule_fields(s, back_modes, s.id) }}
+        <div class="row"><button type="submit">Save</button>
+          <span class="muted">Going further back queues the extra videos. Going less far takes waiting ones back out; videos already collected stay.</span></div>
+      </form>
+    </details>
   </article>
   {% else %}
-  <p class="muted">You're not following anyone yet.</p>
+  <p class="empty">You're not following anyone yet. Paste a creator above, or paste their channel link on the Catalog page.</p>
   {% endfor %}
 </section>
 {% endblock %}
@@ -65,10 +71,19 @@
   for (const el of document.querySelectorAll("time[datetime]")) {
     const d = new Date(el.getAttribute("datetime"));
     const today = new Date().toDateString() === d.toDateString();
-    el.textContent = (today ? "today " : d.toLocaleDateString() + " ") +
+    el.textContent = (today ? "today at " : d.toLocaleDateString() + " ") +
       d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   }
-  // Refresh while a check is running.
-  if (document.querySelector(".sub .spinner")) setTimeout(() => location.reload(), 3000);
+  // Show only the number/date box that goes with the chosen back-catalog option.
+  for (const box of document.querySelectorAll("[data-rules]")) {
+    const mode = box.querySelector("[data-mode]");
+    const sync = () => box.querySelectorAll("[data-show]").forEach((el) => { el.hidden = el.dataset.show !== mode.value; });
+    mode.addEventListener("change", sync);
+    sync();
+  }
+  // Refresh while a check is running, unless you're editing something.
+  if (document.querySelector(".sub .spinner")) {
+    setTimeout(() => { if (!document.querySelector("details[open], :focus")) location.reload(); }, 3000);
+  }
 </script>
 {% endblock %}

@@ -1,0 +1,86 @@
+{% macro job_title(j) -%}
+  {% if j.in_catalog %}<a href="/video/{{ j.video_id }}">{{ j.title }}</a>
+  {%- else %}<a href="{{ j.url }}" target="_blank" rel="noopener" class="{{ '' if j.title else 'url' }}">{{ j.title or j.url }}</a>{% endif %}
+{%- endmacro %}
+
+{% if paused %}<p class="banner">⏸ The queue is paused. Nothing new starts until you resume it.</p>{% endif %}
+
+<section class="card">
+  <h2>Working on</h2>
+  {% for j in running %}
+  <div class="job">
+    <span class="spinner"></span>
+    <span class="job-main">{{ job_title(j) }}<span class="muted">{{ j.message }}</span></span>
+  </div>
+  {% else %}
+  <p class="muted">{{ 'Paused.' if paused else ('Nothing right now.' if not waiting else 'Starting the next one…') }}</p>
+  {% endfor %}
+</section>
+
+<section class="card">
+  <div class="section-head">
+    <h2>Waiting <span class="muted">{{ counts.get('queued', 0) }}</span></h2>
+    {% if waiting %}
+    <form method="post" action="/queue/clear-waiting"
+          onsubmit="return confirm('Remove all {{ counts.get('queued', 0) }} waiting videos from the queue? Videos from creators you follow won\'t be collected again unless you add them yourself.')">
+      <button class="small ghost danger">Remove all</button></form>
+    {% endif %}
+  </div>
+  {% if waiting %}
+  <ol class="jobs">
+    {% for j in waiting %}
+    <li class="job">
+      <span class="job-main">{{ job_title(j) }}<span class="muted">{{ 'added by you' if j.priority <= 0 else 'from a creator you follow' }}</span></span>
+      <span class="job-actions">
+        {% if not loop.first %}<form method="post" action="/jobs/{{ j.id }}/first"><button class="small ghost" title="Do this one next">Do next</button></form>{% endif %}
+        <form method="post" action="/jobs/{{ j.id }}/remove"><button class="small ghost" title="Take out of the queue">Remove</button></form>
+      </span>
+    </li>
+    {% endfor %}
+  </ol>
+  {% if counts.get('queued', 0) > waiting | length %}<p class="muted">…and {{ counts.get('queued', 0) - waiting | length }} more.</p>{% endif %}
+  {% else %}
+  <p class="muted">Nothing waiting.</p>
+  {% endif %}
+</section>
+
+{% if failed %}
+<section class="card">
+  <div class="section-head">
+    <h2>Couldn't be collected <span class="muted">{{ failed | length }}</span></h2>
+    <form method="post" action="/queue/clear-failed"><button class="small ghost">Dismiss all</button></form>
+  </div>
+  <ul class="jobs">
+    {% for j in failed %}
+    <li class="job">
+      <span class="badge error">failed</span>
+      <span class="job-main">{{ job_title(j) }}<span class="muted">{{ j.message }}</span></span>
+      <span class="job-actions">
+        <form method="post" action="/jobs/{{ j.id }}/retry"><button class="small">Retry</button></form>
+        <form method="post" action="/jobs/{{ j.id }}/remove"><button class="small ghost">Dismiss</button></form>
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<section class="card">
+  <div class="section-head">
+    <h2>Recently finished</h2>
+    {% if finished %}<form method="post" action="/queue/clear-finished"><button class="small ghost">Clear</button></form>{% endif %}
+  </div>
+  {% if finished %}
+  <ul class="jobs">
+    {% for j in finished %}
+    <li class="job">
+      <span class="badge done">✓</span>
+      <span class="job-main">{{ job_title(j) }}
+        <span class="muted">{{ 'done, but since removed from the catalog' if j.video_id and not j.in_catalog else j.message }}</span></span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">Nothing yet.</p>
+  {% endif %}
+</section>

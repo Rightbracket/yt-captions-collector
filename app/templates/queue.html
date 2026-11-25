@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Queue · YT Captions Collector{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Queue</h1>
+  <div class="row">
+    {% if paused %}
+    <form method="post" action="/queue/resume"><button>▶ Resume</button></form>
+    {% else %}
+    <form method="post" action="/queue/pause"><button class="ghost">⏸ Pause</button></form>
+    {% endif %}
+  </div>
+</div>
+<p class="muted">One video at a time. Links you add yourself go first; videos from creators you follow wait {{ delay | num }} seconds apart (change in <a href="/settings">Settings</a>).</p>
+<div id="live">{% include "_queue_live.html" %}</div>
+{% endblock %}
+{% block scripts %}
+<script>
+  // Keep the page current without a full reload (and without losing your place).
+  setInterval(async () => {
+    if (document.querySelector("#live :focus")) return;
+    const html = await (await fetch("/queue/live")).text();
+    document.getElementById("live").innerHTML = html;
+  }, 4000);
+</script>
+{% endblock %}

@@ -2,80 +2,101 @@
 {% block content %}
 <section class="card add">
   <form method="post" action="/add">
-    <label for="urls">Paste YouTube links (one or many; playlists and channels work too)</label>
-    <textarea id="urls" name="urls" rows="3" placeholder="https://www.youtube.com/watch?v=..." autofocus required></textarea>
+    <label for="urls">Add from YouTube</label>
+    <textarea id="urls" name="urls" rows="2" placeholder="Paste a video, playlist or channel link. Several at once is fine, one per line." autofocus required></textarea>
     <div class="row">
-      <button type="submit">Add to catalog</button>
-      <span class="muted">
-        Summaries: {{ 'Claude' if status.claude else 'from description (set ANTHROPIC_API_KEY for Claude)' }}
-        · Whisper fallback: {{ 'on' if status.whisper else 'off' }}
-        · Caption languages: {{ status.langs }}
-      </span>
+      <button type="submit">Add</button>
+      <span class="muted">A video or playlist is collected once. A channel link follows that creator, using your <a href="/settings">default settings</a>.</span>
     </div>
   </form>
-  {% if added is not none %}<p class="flash">Queued {{ added }} link{{ '' if added == 1 else 's' }}.</p>{% endif %}
-</section>
-
-<section class="card">
-  <h2>Queue</h2>
-  <div id="jobs">{% include "_jobs.html" %}</div>
+  {% if added is not none %}
+  <p class="flash">Added {{ added }} link{{ '' if added == 1 else 's' }} to the queue. <a href="/queue">Watch progress</a></p>
+  {% endif %}
+  {% if not status.claude %}
+  <p class="hint">Summaries come from the YouTube description until you add an Anthropic API key in <a href="/settings">Settings</a>.</p>
+  {% endif %}
 </section>
 
 <section>
-  <form class="search" method="get" action="/">
+  <form class="filters" method="get" action="/">
     <input type="search" name="q" value="{{ q }}" placeholder="Search titles, summaries, tags and transcripts">
+    <select name="channel" onchange="this.form.submit()" aria-label="Creator">
+      <option value="">All creators</option>
+      {% for c in creators %}<option value="{{ c.id }}" {{ 'selected' if c.id == channel }}>{{ c.name }} ({{ c.n }})</option>{% endfor %}
+    </select>
+    <select name="sort" onchange="this.form.submit()" aria-label="Sort">
+      <option value="">{{ 'Best match' if q else 'Recently added' }}</option>
+      {% for key, (label, _) in sorts.items() %}{% if key != 'added' or q %}<option value="{{ key }}" {{ 'selected' if key == sort }}>{{ label }}</option>{% endif %}{% endfor %}
+    </select>
     {% if tag %}<input type="hidden" name="tag" value="{{ tag }}">{% endif %}
-    {% if channel %}<input type="hidden" name="channel" value="{{ channel }}">{% endif %}
     <button type="submit">Search</button>
-    {% if q or tag or channel %}<a href="/" class="ghost-link">Clear</a>{% endif %}
   </form>
-  {% if channel %}<p class="filter">Showing videos from <strong>{{ channel_name }}</strong> · <a href="/{% if q %}?q={{ q | urlencode }}{% endif %}">show everyone</a></p>{% endif %}
-  {% if tags %}
-  <div class="tags">
-    {% for t, n in tags %}
-    <a class="tag {{ 'on' if t == tag }}" href="/?tag={{ t | urlencode }}{% if q %}&q={{ q | urlencode }}{% endif %}">{{ t }} <span>{{ n }}</span></a>
-    {% endfor %}
-  </div>
+
+  {% if q or tag or channel %}
+  <p class="filter">
+    Showing {{ videos | length }} of {{ total }} videos
+    {% if q %} matching <strong>{{ q }}</strong>{% endif %}
+    {% if channel %} from <strong>{{ channel_name }}</strong>{% endif %}
+    {% if tag %} tagged <strong>{{ tag }}</strong>{% endif %}
+    · <a href="/">show all</a>
+  </p>
   {% endif %}
 
-  <h2>Catalog <span class="muted">{{ videos | length }}{% if q or tag or channel %} of {{ total }}{% endif %} videos</span></h2>
+  {% if tags %}
+  <details class="tagbox" {{ 'open' if tag }}>
+    <summary>Tags</summary>
+    <div class="tags">
+      {% for t, n in tags %}
+      <a class="tag {{ 'on' if t == tag }}" href="/?tag={{ t | urlencode }}{% if q %}&q={{ q | urlencode }}{% endif %}{% if channel %}&channel={{ channel }}{% endif %}">{{ t }} <span>{{ n }}</span></a>
+      {% endfor %}
+    </div>
+  </details>
+  {% endif %}
+
+  {% if not (q or tag or channel) %}<h2>Catalog <span class="muted">{{ total }} videos</span></h2>{% endif %}
   {% for v in videos %}
   <article class="video">
     <a href="/video/{{ v.id }}"><img class="thumb" loading="lazy" src="https://i.ytimg.com/vi/{{ v.id }}/mqdefault.jpg" alt=""></a>
     <div>
       <h3><a href="/video/{{ v.id }}">{{ v.title }}</a></h3>
-      <p class="meta">{% if v.channel_url and '/channel/' in v.channel_url %}<a href="/?channel={{ v.channel_url.rsplit('/', 1)[1] }}">{{ v.channel }}</a>{% else %}{{ v.channel or 'unknown channel' }}{% endif %} · {{ v.upload_date or 'undated' }} · {{ v.duration | duration }} · captions: {{ v.caption_source }}</p>
+      <p class="meta">
+        {% if v.channel_url and '/channel/' in v.channel_url %}<a href="/?channel={{ v.channel_url.rsplit('/', 1)[1] }}">{{ v.channel }}</a>{% else %}{{ v.channel or 'unknown channel' }}{% endif %}
+        · {{ v.upload_date or 'undated' }} · {{ v.duration | duration }}
+        {% if v.caption_source == 'none' %}· <span class="err">no captions</span>{% elif v.caption_source == 'whisper' %}· transcribed by Whisper{% endif %}
+      </p>
+      {% if v.snippet %}<p class="snippet">{{ v.snippet | highlight }}</p>{% endif %}
       {% if v.summary %}<p class="summary">{{ v.summary }}</p>{% endif %}
       {% if v.tags %}<p class="tags small">{% for t in v.tags %}<a class="tag" href="/?tag={{ t | urlencode }}">{{ t }}</a>{% endfor %}</p>{% endif %}
     </div>
   </article>
   {% else %}
-  <p class="muted">{{ 'No matches.' if q or tag or channel else 'No videos yet. Paste a link above.' }}</p>
+  <p class="empty">{{ 'Nothing matches. Try fewer words, or show all.' if q or tag or channel else 'Nothing here yet. Paste a YouTube link above to start.' }}</p>
   {% endfor %}
 </section>
 
 <section class="card subtle">
-  <p>Bookmarklet: drag this to your bookmarks bar, then click it while watching a YouTube video.
-    A small window adds the video and shows its progress; YouTube stays where it is.
+  <p><strong>Bookmarklet:</strong> drag this to your bookmarks bar, then click it on any YouTube video or channel page.
+    A small window adds it and shows progress; YouTube stays where it is.
     <a class="bookmarklet" href="javascript:(()=>{const u='{{ request.url.scheme }}://{{ request.url.netloc }}/add?url='+encodeURIComponent(location.href);if(!window.open(u,'ytcc','width=460,height=560'))location.href=u;})()">+ YT captions</a>
   </p>
-  <p>Already added the bookmarklet earlier? Drag this one to the bookmarks bar again and delete the old one; the old one opened the full page instead of the small window.</p>
 </section>
 {% endblock %}
 {% block scripts %}
 <script>
-  // Refresh the queue every few seconds while something is queued or running.
-  async function poll() {
-    const box = document.getElementById("jobs");
-    const list = box.querySelector(".jobs");
-    if (!list || list.dataset.active !== "yes") return;
-    const res = await fetch("/jobs");
-    box.innerHTML = await res.text();
-    const now = box.querySelector(".jobs");
-    if (!now || now.dataset.active !== "yes") location.reload();  // a job finished: refresh the catalog
-    else setTimeout(poll, 3000);
-  }
-  setTimeout(poll, 3000);
   if (location.search.includes("added=")) history.replaceState(null, "", "/");
+  // When something finishes while you're looking at an unfiltered catalog, show it.
+  let lastDone = null;
+  document.addEventListener("status", (e) => {
+    const key = (e.detail.running && e.detail.running.id) + ":" + e.detail.waiting;
+    if (lastDone !== null && key !== lastDone && !location.search && !document.activeElement.matches("input,textarea,select")) {
+      fetch("/").then((r) => r.text()).then((html) => {
+        const fresh = new DOMParser().parseFromString(html, "text/html");
+        const list = document.querySelectorAll("main > section")[1];
+        const freshList = fresh.querySelectorAll("main > section")[1];
+        if (list && freshList) list.innerHTML = freshList.innerHTML;
+      });
+    }
+    lastDone = key;
+  });
 </script>
 {% endblock %}

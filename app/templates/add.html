@@ -92,8 +92,12 @@
         setStatus("working", step ? STEPS[step] : job.message);
       } else if (job.status === "done") {
         if (!job.video_id) {  // a playlist or channel
-          finished(null, null, "✓ " + job.message, "Each video is now in the queue.");
-          $("open").href = "/"; $("open").textContent = "Open the queue"; $("open").hidden = false;
+          const follow = job.message.includes("following");
+          finished(null, null, "✓ " + job.message[0].toUpperCase() + job.message.slice(1),
+            follow ? "Their new uploads will be collected automatically." : "Each video is now in the queue.");
+          $("open").href = follow ? "/subscriptions" : "/";
+          $("open").textContent = follow ? "Open Following" : "Open the queue";
+          $("open").hidden = false;
         } else {
           const noCaptions = job.message.includes("no captions");
           finished(job.video_id, job.title, noCaptions ? "Saved, but this video has no captions" : "✓ Saved to your catalog",

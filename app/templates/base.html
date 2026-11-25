@@ -7,19 +7,50 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+  {% set here = request.url.path %}
   <header class="top">
     <a class="brand" href="/">YT Captions Collector</a>
-    <nav>
-      <a href="/">Catalog</a>
-      <a href="/subscriptions">Following</a>
-      <a href="/toon" target="_blank" title="Catalog for LLMs, in TOON">TOON (for LLMs)</a>
-      <a href="/catalog.md" target="_blank">catalog.md</a>
-      <a href="/catalog.json" target="_blank">catalog.json</a>
+    <nav class="tabs">
+      <a href="/" class="{{ 'on' if here == '/' or here.startswith('/video') }}">Catalog</a>
+      <a href="/queue" class="{{ 'on' if here == '/queue' }}">Queue <span id="queue-count" class="count" hidden></span></a>
+      <a href="/subscriptions" class="{{ 'on' if here == '/subscriptions' }}">Following</a>
+      <a href="/settings" class="{{ 'on' if here == '/settings' }}">Settings</a>
     </nav>
+    <a id="activity" class="activity" href="/queue" hidden></a>
   </header>
   <main>
     {% block content %}{% endblock %}
   </main>
+  <footer class="foot">
+    For LLMs: <a href="/toon" target="_blank">TOON</a> ·
+    Exports: <a href="/catalog.md" target="_blank">catalog.md</a> · <a href="/catalog.json" target="_blank">catalog.json</a>
+  </footer>
+  <script>
+    // Header status: what's being processed right now, and how much is waiting.
+    async function refreshStatus() {
+      try {
+        const s = await (await fetch("/api/status")).json();
+        const count = document.getElementById("queue-count");
+        count.textContent = s.waiting + (s.running ? 1 : 0);
+        count.hidden = !(s.waiting || s.running);
+        count.classList.toggle("warn", !!s.failed);
+        const act = document.getElementById("activity");
+        if (s.paused) {
+          act.textContent = "⏸ Queue paused";
+        } else if (s.running) {
+          const title = s.running.title || "a link";
+          act.innerHTML = '<span class="spinner"></span> ';
+          act.append(`Working on ${title.length > 40 ? title.slice(0, 40) + "…" : title}`);
+        } else {
+          act.textContent = "";
+        }
+        act.hidden = !act.textContent;
+        document.dispatchEvent(new CustomEvent("status", { detail: s }));
+      } catch (e) { /* app restarting */ }
+    }
+    refreshStatus();
+    setInterval(refreshStatus, 4000);
+  </script>
   {% block scripts %}{% endblock %}
 </body>
 </html>
