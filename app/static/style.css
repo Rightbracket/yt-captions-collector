@@ -61,7 +61,7 @@ button.small { padding: 3px 10px; font-size: 13px; }
 .job { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; border-top: 1px solid var(--line); }
 .job:first-child { border-top: none; }
 .job-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-.job-main .url { overflow-wrap: anywhere; font-size: 14px; }
+.job-main .url { overflow-wrap: anywhere; font-size: 14px; color: var(--muted); }
 .badge { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: var(--line); white-space: nowrap; }
 .badge.running { background: var(--accent-soft); color: var(--accent); }
 .badge.done { color: var(--ok); }

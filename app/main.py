@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from . import captions, config, db, library, summarize, transcribe, worker
+from . import captions, config, db, library, llm, summarize, transcribe, worker
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -27,6 +27,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="YT Captions Collector", lifespan=lifespan)
+app.include_router(llm.router)
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 templates = Jinja2Templates(directory=HERE / "templates")
 templates.env.filters["duration"] = library.duration_text

@@ -169,7 +169,15 @@ def _fts_query(text: str) -> str:
 
 
 def list_videos(conn, q: str = "", tag: str = "") -> list[dict]:
-    sql = "SELECT v.* FROM videos v"
+    """Videos newest first, or by relevance when searching.
+
+    A search also returns `snippet`: the best-matching stretch of the transcript
+    with the matched words in [brackets].
+    """
+    sql = (
+        "SELECT v.*, snippet(videos_fts, 5, '[', ']', ' … ', 32) AS snippet FROM videos v"
+        if q.strip() else "SELECT v.* FROM videos v"
+    )
     params: list = []
     where = []
     if q.strip():

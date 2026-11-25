@@ -3,6 +3,8 @@ uvicorn[standard]>=0.30
 jinja2>=3.1
 python-multipart>=0.0.9
 anthropic>=1.0
+# TOON (Token-Oriented Object Notation) for the /toon endpoints LLMs read.
+toon-format>=1.2,<2
 # Unpinned on purpose: YouTube changes often and only a recent yt-dlp keeps up.
 yt-dlp[default]
 pytest>=8

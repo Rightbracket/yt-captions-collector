@@ -4,8 +4,13 @@
   <li class="job {{ j.status }}">
     <span class="badge {{ j.status }}">{{ j.status }}</span>
     <span class="job-main">
-      {% if j.video_id and j.title %}<a href="/video/{{ j.video_id }}">{{ j.title }}</a>{% else %}<span class="url">{{ j.url }}</span>{% endif %}
-      <span class="muted">{{ j.message }}</span>
+      {% if j.video_id and j.title %}
+        <a href="/video/{{ j.video_id }}">{{ j.title }}</a>
+        <span class="muted">{{ j.message }}</span>
+      {% else %}
+        <a class="url" href="{{ j.url }}" target="_blank" rel="noopener">{{ j.url }}</a>
+        <span class="muted">{{ 'done, but since removed from the catalog' if j.status == 'done' and j.video_id else j.message }}</span>
+      {% endif %}
     </span>
     {% if j.status == 'error' %}
     <form method="post" action="/jobs/{{ j.id }}/retry"><button class="small">Retry</button></form>

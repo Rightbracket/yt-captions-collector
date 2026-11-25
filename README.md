@@ -59,6 +59,29 @@ All in `.env` (see `.env.example`): port, Claude key and model, caption
 languages, Whisper on or off and its model size, and playlist size. Set
 `WITH_WHISPER=0` and rebuild for an image without Whisper.
 
+## For LLMs: TOON
+
+The catalog is served read-only in [TOON](https://toonformat.dev) (Token-Oriented
+Object Notation, spec 4.4), which carries the same data as JSON in fewer tokens.
+Point an LLM or agent at `http://localhost:8765/toon`: that page lists the calls.
+
+```text
+GET /toon                     what's here and how to call it
+GET /toon/videos?limit=&offset=&tag=
+GET /toon/search?q=&tag=&limit=    best matches first, with the matching transcript passage
+GET /toon/tags
+GET /toon/videos/{id}?transcript=false
+```
+
+Lists come back as one table, for example:
+
+```text
+videos[2]{id,title,channel,date,duration,tags,summary}:
+  aircAruvnKk,But what is a neural network? | Deep learning chapter 1,3Blue1Brown,...
+```
+
+Responses use the media type `text/toon; charset=utf-8`.
+
 ## JSON API
 
 ```text
