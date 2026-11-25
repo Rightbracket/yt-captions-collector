@@ -1,4 +1,4 @@
-# captions-collector
+# YT Captions Collector
 
 Paste a YouTube link into a web page; the video goes into a searchable catalog
 (title, channel, URL, date, tags, short summary) and its captions are saved as a
@@ -80,5 +80,5 @@ docker compose build --pull --no-cache && docker compose up -d
 ## Tests
 
 ```bash
-docker compose run --rm --no-deps captions-collector python -m pytest -q tests
+docker compose run --rm --no-deps yt-captions-collector python -m pytest -q tests
 ```

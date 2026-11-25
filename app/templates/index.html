@@ -54,7 +54,7 @@
 
 <section class="card subtle">
   <p>Bookmarklet: drag this to your bookmarks bar, then click it on any YouTube page:
-    <a class="bookmarklet" href="javascript:location.href=location.protocol==='http:'&&location.host==='{{ request.url.netloc }}'?location.href:'{{ request.url.scheme }}://{{ request.url.netloc }}/add?url='+encodeURIComponent(location.href)">+ captions</a>
+    <a class="bookmarklet" href="javascript:location.href=location.protocol==='http:'&&location.host==='{{ request.url.netloc }}'?location.href:'{{ request.url.scheme }}://{{ request.url.netloc }}/add?url='+encodeURIComponent(location.href)">+ YT captions</a>
   </p>
 </section>
 {% endblock %}

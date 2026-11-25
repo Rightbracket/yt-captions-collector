@@ -1,4 +1,4 @@
-# captions-collector: one image with the web app, yt-dlp, and (optionally) Whisper.
+# yt-captions-collector: one image with the web app, yt-dlp, and (optionally) Whisper.
 FROM python:3.12-slim
 
 # yt-dlp needs a JavaScript runtime to solve YouTube's player challenges.

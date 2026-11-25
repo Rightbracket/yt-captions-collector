@@ -1,12 +1,12 @@
 services:
-  captions-collector:
+  yt-captions-collector:
     build:
       context: .
       args:
         # Set to 0 for a smaller image without the Whisper fallback.
         WITH_WHISPER: ${WITH_WHISPER:-1}
-    image: captions-collector:latest
-    container_name: captions-collector
+    image: yt-captions-collector:latest
+    container_name: yt-captions-collector
     restart: unless-stopped
     ports:
       # Only reachable from this Mac. Change to "8765:8000" to open it to your network.

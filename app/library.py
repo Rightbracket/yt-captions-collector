@@ -86,7 +86,7 @@ def write_catalog(conn) -> None:
     (config.DATA_DIR / "catalog.json").write_text(
         json.dumps(entries, indent=2, ensure_ascii=False), encoding="utf-8"
     )
-    md = ["# Captions catalog", "", f"{len(entries)} videos, newest first.", ""]
+    md = ["# YT Captions Collector catalog", "", f"{len(entries)} videos, newest first.", ""]
     for e in entries:
         md += [
             f"## [{e['title']}]({e['url']})",
