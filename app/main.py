@@ -17,6 +17,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 
 HERE = Path(__file__).parent
 URL_RE = re.compile(r"https?://\S+")
+VIDEO_ID_RE = re.compile(r"(?:[?&]v=|youtu\.be/|/shorts/|/live/|/embed/)([\w-]{11})")
 
 
 @asynccontextmanager
@@ -73,7 +74,7 @@ def add(urls: str = Form("")):
 
 @app.get("/add", response_class=HTMLResponse)
 def add_page(request: Request, url: str = ""):
-    """Target of the bookmarklet: shows the link, you press Add."""
+    """Target of the bookmarklet: a small popup that adds the link and shows its progress."""
     return templates.TemplateResponse(request, "add.html", {"url": url})
 
 
@@ -178,16 +179,32 @@ def catalog_md():
 
 class AddRequest(BaseModel):
     url: str
+    force: bool = False  # re-fetch even if the video is already in the catalog
 
 
 @app.post("/api/videos", status_code=202)
 def api_add(body: AddRequest):
-    if not URL_RE.fullmatch(body.url.strip()):
+    """Queue a link. A video already in the catalog is not queued again unless force is set."""
+    url = body.url.strip()
+    if not URL_RE.fullmatch(url):
         raise HTTPException(422, "url must be an http(s) link")
+    match = VIDEO_ID_RE.search(url)
     with db.session() as conn:
-        job_id = db.add_job(conn, body.url.strip())
+        existing = db.get_video(conn, match.group(1)) if match else None
+        if existing and not body.force:
+            return {"job_id": None, "existing": {"id": existing["id"], "title": existing["title"]}}
+        job_id = db.add_job(conn, url)
     worker.wake()
-    return {"job_id": job_id}
+    return {"job_id": job_id, "existing": None}
+
+
+@app.get("/api/jobs/{job_id}")
+def api_job(job_id: int):
+    with db.session() as conn:
+        job = db.get_job(conn, job_id)
+    if not job:
+        raise HTTPException(404, "No such job")
+    return job
 
 
 @app.get("/api/jobs")

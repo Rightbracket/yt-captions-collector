@@ -251,12 +251,26 @@ def set_job(conn, job_id: int, status: str | None = None, message: str | None = 
     )
 
 
+JOB_SELECT = (
+    "SELECT j.*, COALESCE(v.title, j.title) AS title, v.id IS NOT NULL AS in_catalog "
+    "FROM jobs j LEFT JOIN videos v ON v.id = j.video_id "
+)
+
+
+def get_job(conn, job_id: int) -> dict | None:
+    row = conn.execute(JOB_SELECT + "WHERE j.id = ?", (job_id,)).fetchone()
+    if row is None:
+        return None
+    job = dict(row)
+    job["ahead"] = conn.execute(
+        "SELECT count(*) FROM jobs WHERE id < ? AND status IN ('queued', 'running')", (job_id,)
+    ).fetchone()[0] if job["status"] == "queued" else 0
+    return job
+
+
 def recent_jobs(conn, finished: int = 5) -> list[dict]:
     """Every queued or running job, then the latest `finished` done or failed ones."""
-    base = (
-        "SELECT j.*, COALESCE(v.title, j.title) AS title, v.id IS NOT NULL AS in_catalog "
-        "FROM jobs j LEFT JOIN videos v ON v.id = j.video_id "
-    )
+    base = JOB_SELECT
     active = conn.execute(
         base + "WHERE j.status IN ('running', 'queued') "
         "ORDER BY j.status = 'queued', j.id"

@@ -1,10 +1,118 @@
-{% extends "base.html" %}
-{% block content %}
-<section class="card add">
-  <form method="post" action="/add">
-    <label for="urls">Add this link to the catalog?</label>
-    <textarea id="urls" name="urls" rows="2">{{ url }}</textarea>
-    <div class="row"><button type="submit" autofocus>Add to catalog</button> <a href="/" class="ghost-link">Cancel</a></div>
-  </form>
-</section>
-{% endblock %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Adding to YT Captions Collector</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="popup">
+  <main>
+    <p class="brand">YT Captions Collector</p>
+    <img id="thumb" class="thumb popup-thumb" alt="" hidden>
+    <h1 id="title">Adding video…</h1>
+    <p id="status" class="status working"><span class="spinner"></span> <span id="status-text">Sending the link</span></p>
+    <p id="detail" class="muted"></p>
+    <div class="row">
+      <a id="open" class="button" href="/" target="_blank" hidden>Open in catalog</a>
+      <button id="refetch" class="ghost" hidden>Fetch again</button>
+      <button id="close" class="ghost" onclick="window.close()">Close</button>
+    </div>
+    <p id="hint" class="muted small-print">You can close this window; the video keeps processing.</p>
+  </main>
+  <script>
+    const url = {{ url | tojson }};
+    const $ = (id) => document.getElementById(id);
+    const STEPS = {
+      "starting": "Starting",
+      "no captions": "No captions, so transcribing the audio with Whisper (this can take a few minutes)",
+      "reading video details": "Reading video details",
+      "fetching captions": "Fetching captions",
+      "writing summary": "Writing the summary",
+      "writing summary with Claude": "Writing the summary with Claude",
+    };
+    // Closing the popup shouldn't matter; but if this page was opened in a normal
+    // tab (no opener), "Close" makes no sense, so offer the catalog instead.
+    if (!window.opener) $("close").hidden = true;
+
+    function videoId(link) {
+      const m = link.match(/(?:[?&]v=|youtu\.be\/|\/shorts\/|\/live\/|\/embed\/)([\w-]{11})/);
+      return m && m[1];
+    }
+    function showThumb(id) {
+      if (!id) return;
+      $("thumb").src = `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
+      $("thumb").hidden = false;
+    }
+    function setStatus(kind, text, detail = "") {
+      $("status").className = "status " + kind;
+      $("status").querySelector(".spinner").hidden = kind !== "working";
+      $("status-text").textContent = text;
+      $("detail").textContent = detail;
+    }
+    function finished(id, title, text, detail) {
+      $("hint").hidden = true;
+      if (title) $("title").textContent = title;
+      setStatus("ok", text, detail);
+      if (id) { $("open").href = `/video/${id}`; $("open").hidden = false; }
+    }
+
+    async function add(force = false) {
+      $("refetch").hidden = true;
+      $("open").hidden = true;
+      $("hint").hidden = false;
+      setStatus("working", "Sending the link");
+      const res = await fetch("/api/videos", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ url, force }),
+      });
+      if (!res.ok) {
+        $("hint").hidden = true;
+        setStatus("error", "This link can't be added", (await res.json()).detail || "");
+        return;
+      }
+      const body = await res.json();
+      if (body.existing) {
+        finished(body.existing.id, body.existing.title, "✓ Already in your catalog", "");
+        $("refetch").hidden = false;
+        return;
+      }
+      watch(body.job_id);
+    }
+
+    async function watch(jobId) {
+      const job = await (await fetch(`/api/jobs/${jobId}`)).json();
+      if (job.title) $("title").textContent = job.title;
+      if (job.status === "queued") {
+        setStatus("working", "Waiting in the queue",
+          job.ahead ? `${job.ahead} video${job.ahead === 1 ? "" : "s"} ahead of it` : "");
+      } else if (job.status === "running") {
+        const step = Object.keys(STEPS).find((k) => job.message.startsWith(k));
+        setStatus("working", step ? STEPS[step] : job.message);
+      } else if (job.status === "done") {
+        if (!job.video_id) {  // a playlist or channel
+          finished(null, null, "✓ " + job.message, "Each video is now in the queue.");
+          $("open").href = "/"; $("open").textContent = "Open the queue"; $("open").hidden = false;
+        } else {
+          const noCaptions = job.message.includes("no captions");
+          finished(job.video_id, job.title, noCaptions ? "Saved, but this video has no captions" : "✓ Saved to your catalog",
+            noCaptions ? "Its details are in the catalog; there was no speech text to save." : "Captions saved as a text file.");
+        }
+        return;
+      } else {
+        $("hint").hidden = true;
+        setStatus("error", "Couldn't add this video", job.message);
+        $("refetch").textContent = "Try again"; $("refetch").hidden = false;
+        $("refetch").onclick = () => add(true);
+        return;
+      }
+      setTimeout(() => watch(jobId), 1500);
+    }
+
+    $("refetch").onclick = () => add(true);
+    showThumb(videoId(url));
+    if (url) add(); else setStatus("error", "No link was given", "Use the bookmarklet from a YouTube video page.");
+  </script>
+</body>
+</html>

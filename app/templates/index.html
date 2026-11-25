@@ -53,9 +53,11 @@
 </section>
 
 <section class="card subtle">
-  <p>Bookmarklet: drag this to your bookmarks bar, then click it on any YouTube page:
-    <a class="bookmarklet" href="javascript:location.href=location.protocol==='http:'&&location.host==='{{ request.url.netloc }}'?location.href:'{{ request.url.scheme }}://{{ request.url.netloc }}/add?url='+encodeURIComponent(location.href)">+ YT captions</a>
+  <p>Bookmarklet: drag this to your bookmarks bar, then click it while watching a YouTube video.
+    A small window adds the video and shows its progress; YouTube stays where it is.
+    <a class="bookmarklet" href="javascript:(()=>{const u='{{ request.url.scheme }}://{{ request.url.netloc }}/add?url='+encodeURIComponent(location.href);if(!window.open(u,'ytcc','width=460,height=560'))location.href=u;})()">+ YT captions</a>
   </p>
+  <p>Already added the bookmarklet earlier? Drag this one to the bookmarks bar again and delete the old one; the old one opened the full page instead of the small window.</p>
 </section>
 {% endblock %}
 {% block scripts %}
@@ -72,5 +74,6 @@
     else setTimeout(poll, 3000);
   }
   setTimeout(poll, 3000);
+  if (location.search.includes("added=")) history.replaceState(null, "", "/");
 </script>
 {% endblock %}
