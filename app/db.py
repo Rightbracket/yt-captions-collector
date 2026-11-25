@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     status      TEXT NOT NULL DEFAULT 'queued', -- queued | running | done | error
     message     TEXT NOT NULL DEFAULT '',
     video_id    TEXT,
+    title       TEXT,                           -- kept even if the video is later removed
     created_at  TEXT NOT NULL,
     updated_at  TEXT NOT NULL
 );
@@ -76,6 +77,13 @@ def init() -> None:
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     with session() as conn:
         conn.executescript(SCHEMA)
+        columns = {r["name"] for r in conn.execute("PRAGMA table_info(jobs)")}
+        if "title" not in columns:  # databases made before jobs kept their title
+            conn.execute("ALTER TABLE jobs ADD COLUMN title TEXT")
+        conn.execute(
+            "UPDATE jobs SET title = (SELECT title FROM videos WHERE videos.id = jobs.video_id) "
+            "WHERE title IS NULL AND video_id IN (SELECT id FROM videos)"
+        )
         # A job left 'running' means the container stopped mid-job: run it again.
         conn.execute(
             "UPDATE jobs SET status='queued', message='restarted', updated_at=? WHERE status='running'",
@@ -141,6 +149,10 @@ def update_video(conn, video_id: str, **fields) -> None:
 
 
 def delete_video(conn, video_id: str) -> None:
+    conn.execute(
+        "UPDATE jobs SET title = (SELECT title FROM videos WHERE id = ?) WHERE video_id = ?",
+        (video_id, video_id),
+    )
     conn.execute("DELETE FROM videos WHERE id=?", (video_id,))
     conn.execute("DELETE FROM videos_fts WHERE video_id=?", (video_id,))
 
@@ -223,8 +235,10 @@ def next_job(conn) -> dict | None:
 
 
 def set_job(conn, job_id: int, status: str | None = None, message: str | None = None,
-            video_id: str | None = None) -> None:
+            video_id: str | None = None, title: str | None = None) -> None:
     fields = {"updated_at": now()}
+    if title is not None:
+        fields["title"] = title
     if status is not None:
         fields["status"] = status
     if message is not None:
@@ -239,7 +253,10 @@ def set_job(conn, job_id: int, status: str | None = None, message: str | None = 
 
 def recent_jobs(conn, finished: int = 5) -> list[dict]:
     """Every queued or running job, then the latest `finished` done or failed ones."""
-    base = "SELECT j.*, v.title FROM jobs j LEFT JOIN videos v ON v.id = j.video_id "
+    base = (
+        "SELECT j.*, COALESCE(v.title, j.title) AS title, v.id IS NOT NULL AS in_catalog "
+        "FROM jobs j LEFT JOIN videos v ON v.id = j.video_id "
+    )
     active = conn.execute(
         base + "WHERE j.status IN ('running', 'queued') "
         "ORDER BY j.status = 'queued', j.id"
@@ -249,6 +266,13 @@ def recent_jobs(conn, finished: int = 5) -> list[dict]:
         (finished,),
     ).fetchall()
     return [dict(r) for r in active] + [dict(r) for r in done]
+
+
+def jobs_missing_title(conn) -> list[dict]:
+    rows = conn.execute(
+        "SELECT id, url FROM jobs WHERE title IS NULL AND video_id IS NOT NULL AND status = 'done'"
+    ).fetchall()
+    return [dict(r) for r in rows]
 
 
 def clear_finished_jobs(conn) -> None:

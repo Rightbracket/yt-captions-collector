@@ -58,3 +58,15 @@ def test_search_survives_punctuation(store):
     with db.session() as conn:
         db.save_video(conn, _video())
         assert db.list_videos(conn, q='fix "hinge') != []
+
+
+def test_job_keeps_title_after_video_is_removed(store):
+    db, _, _ = store
+    with db.session() as conn:
+        db.save_video(conn, _video())
+        job_id = db.add_job(conn, "https://www.youtube.com/watch?v=abc123")
+        db.set_job(conn, job_id, status="done", video_id="abc123")  # an older job, no title stored
+        db.delete_video(conn, "abc123")
+        job = db.recent_jobs(conn)[0]
+    assert job["title"] == "How/To: Fix *Things*"
+    assert not job["in_catalog"]

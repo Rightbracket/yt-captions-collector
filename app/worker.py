@@ -19,7 +19,23 @@ def start() -> threading.Thread:
     return thread
 
 
+def _backfill_titles() -> None:
+    """Older finished jobs whose video is gone: look the title up once on YouTube."""
+    with db.session() as conn:
+        missing = db.jobs_missing_title(conn)
+    for job in missing:
+        try:
+            title = youtube.extract(job["url"]).get("title")
+        except Exception as exc:
+            log.warning("could not look up title for job %s: %s", job["id"], exc)
+            continue
+        if title:
+            with db.session() as conn:
+                db.set_job(conn, job["id"], title=title)
+
+
 def _loop() -> None:
+    _backfill_titles()
     while True:
         with db.session() as conn:
             job = db.next_job(conn)
@@ -40,9 +56,9 @@ def _short_error(exc: Exception) -> str:
     return text[:400]
 
 
-def _progress(job_id: int, message: str, video_id: str | None = None) -> None:
+def _progress(job_id: int, message: str, video_id: str | None = None, title: str | None = None) -> None:
     with db.session() as conn:
-        db.set_job(conn, job_id, message=message, video_id=video_id)
+        db.set_job(conn, job_id, message=message, video_id=video_id, title=title)
 
 
 def process(job: dict) -> None:
@@ -65,7 +81,7 @@ def process(job: dict) -> None:
         return
 
     video = youtube.metadata(info)
-    _progress(job_id, "fetching captions", video["id"])
+    _progress(job_id, "fetching captions", video["id"], video["title"])
 
     result = youtube.fetch_captions(info)
     if result:

@@ -4,12 +4,12 @@
   <li class="job {{ j.status }}">
     <span class="badge {{ j.status }}">{{ j.status }}</span>
     <span class="job-main">
-      {% if j.video_id and j.title %}
+      {% if j.in_catalog %}
         <a href="/video/{{ j.video_id }}">{{ j.title }}</a>
         <span class="muted">{{ j.message }}</span>
       {% else %}
-        <a class="url" href="{{ j.url }}" target="_blank" rel="noopener">{{ j.url }}</a>
-        <span class="muted">{{ 'done, but since removed from the catalog' if j.status == 'done' and j.video_id else j.message }}</span>
+        <a class="{{ '' if j.title else 'url' }}" href="{{ j.url }}" target="_blank" rel="noopener">{{ j.title or j.url }}</a>
+        <span class="muted">{{ 'done, but since removed from the catalog (link opens YouTube)' if j.status == 'done' and j.video_id else j.message }}</span>
       {% endif %}
     </span>
     {% if j.status == 'error' %}
