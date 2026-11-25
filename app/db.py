@@ -277,7 +277,8 @@ SORTS = {
 }
 
 
-def list_videos(conn, q: str = "", tag: str = "", channel_id: str = "", sort: str = "") -> list[dict]:
+def list_videos(conn, q: str = "", tag: str = "", channel_id: str = "", sort: str = "",
+                since: str = "", until: str = "") -> list[dict]:
     """Videos newest first, or by relevance when searching.
 
     A search also returns `snippet`: the best-matching stretch of the transcript,
@@ -299,6 +300,12 @@ def list_videos(conn, q: str = "", tag: str = "", channel_id: str = "", sort: st
     if channel_id:
         where.append("v.channel_url = ?")
         params.append(channel_url(channel_id))
+    if since:  # YouTube upload date, YYYY-MM-DD, inclusive
+        where.append("v.upload_date >= ?")
+        params.append(since)
+    if until:
+        where.append("v.upload_date <= ?")
+        params.append(until)
     if where:
         sql += " WHERE " + " AND ".join(where)
     if sort in SORTS:
@@ -322,12 +329,17 @@ def list_videos(conn, q: str = "", tag: str = "", channel_id: str = "", sort: st
 
 
 def creators(conn) -> list[dict]:
-    """Every channel in the catalog with its video count, for the creator filter."""
+    """Every channel in the catalog with its video count and date range."""
     rows = conn.execute(
-        "SELECT channel, channel_url, count(*) AS n FROM videos WHERE channel_url LIKE '%/channel/%' "
-        "GROUP BY channel_url ORDER BY lower(channel)"
+        "SELECT v.channel, v.channel_url, count(*) AS n, max(v.upload_date) AS latest, "
+        "min(v.upload_date) AS earliest, s.handle, s.id IS NOT NULL AS followed "
+        "FROM videos v LEFT JOIN subscriptions s "
+        "  ON v.channel_url = 'https://www.youtube.com/channel/' || s.channel_id "
+        "WHERE v.channel_url LIKE '%/channel/%' GROUP BY v.channel_url ORDER BY lower(v.channel)"
     ).fetchall()
-    return [{"name": r["channel"], "id": r["channel_url"].rsplit("/", 1)[1], "n": r["n"]} for r in rows]
+    return [{"name": r["channel"], "id": r["channel_url"].rsplit("/", 1)[1], "n": r["n"],
+             "latest": r["latest"], "earliest": r["earliest"], "handle": r["handle"],
+             "followed": bool(r["followed"])} for r in rows]
 
 
 def all_tags(conn) -> list[tuple[str, int]]:

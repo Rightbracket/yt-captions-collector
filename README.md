@@ -101,11 +101,18 @@ Point an LLM or agent at `http://localhost:8765/toon`: that page lists the calls
 
 ```text
 GET /toon                     what's here and how to call it
-GET /toon/videos?limit=&offset=&tag=
-GET /toon/search?q=&tag=&limit=    best matches first, with the matching transcript passage
+GET /toon/videos              ?creator=&tag=&since=&until=&sort=&limit=&offset=
+GET /toon/search?q=...        same filters; best match first, with the matching transcript passage
+GET /toon/creators            each creator: video count, newest and oldest upload, followed or not
 GET /toon/tags
-GET /toon/videos/{id}?transcript=false
+GET /toon/videos/{id}         ?transcript=false to leave the transcript out
 ```
+
+`creator` takes a name (or part of one), an @handle, or a channel id. `since` and
+`until` are YouTube upload dates (`YYYY-MM-DD`). `sort` is `newest` (the default
+for lists), `oldest`, `added`, `title` or `longest`. For example, the latest from
+one creator is `/toon/videos?creator=fofty&limit=5`, and recent talk about a
+topic is `/toon/search?q=nvidia&since=2026-11-01&sort=newest`.
 
 Lists come back as one table, for example:
 
