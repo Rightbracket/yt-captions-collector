@@ -22,9 +22,12 @@ def _opts(**extra) -> dict:
     return opts
 
 
-def extract(url: str) -> dict:
-    """Return yt-dlp's info dict. A playlist or channel comes back with flat entries."""
-    with yt_dlp.YoutubeDL(_opts()) as ydl:
+def extract(url: str, **extra) -> dict:
+    """Return yt-dlp's info dict. A playlist or channel comes back with flat entries.
+
+    Extra yt-dlp options override the defaults, e.g. playlistend=None for a whole channel.
+    """
+    with yt_dlp.YoutubeDL(_opts(**extra)) as ydl:
         return ydl.sanitize_info(ydl.extract_info(url, download=False))
 
 

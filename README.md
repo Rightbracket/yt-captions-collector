@@ -31,6 +31,23 @@ Stop with `docker compose down`. Your data stays in `./data`.
 Playlist and channel links queue every video in them (up to `MAX_PLAYLIST_ITEMS`).
 Videos already in the catalog are skipped.
 
+## Following creators
+
+On the **Following** page, paste a channel link, an @handle, or any video from
+that creator. The app then:
+
+- collects everything they've already posted (on by default; untick
+  "Also collect everything they've already posted" to only collect new uploads),
+- checks the channel every 6 hours (`SUBSCRIPTION_CHECK_HOURS`) and collects
+  each new upload,
+- collects videos and past live streams by default, and Shorts if you tick them.
+
+Links you add by hand always go ahead of followed-channel videos in the queue,
+and followed videos are spaced `JOB_DELAY_SECONDS` apart so a large back catalog
+doesn't hammer YouTube. A video you delete is not collected again. Each creator
+can be checked now, paused, or unfollowed; unfollowing keeps what's already
+collected. Click a creator's name to see only their videos.
+
 ## The web page
 
 - **Add**: paste one or many links. A queue shows each job as it runs.

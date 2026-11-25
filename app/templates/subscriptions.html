@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Following · YT Captions Collector{% endblock %}
+{% block content %}
+<section class="card add">
+  <form method="post" action="/subscriptions" id="follow">
+    <label for="link">Follow a creator: paste their channel link, @handle, or any of their videos</label>
+    <input id="link" name="link" class="text" placeholder="https://www.youtube.com/@3blue1brown" required autofocus>
+    <div class="options">
+      <label class="check"><input type="checkbox" name="past" value="true" checked> Also collect everything they've already posted</label>
+      <span class="muted">Collect:</span>
+      <label class="check"><input type="checkbox" name="videos" value="true" checked> Videos</label>
+      <label class="check"><input type="checkbox" name="streams" value="true" checked> Past live streams</label>
+      <label class="check"><input type="checkbox" name="shorts" value="true"> Shorts</label>
+    </div>
+    <div class="row">
+      <button type="submit">Follow</button>
+      <span class="muted">New uploads are checked every {{ hours | round(1) | replace('.0', '') }} hours. Links you add by hand always go ahead of these in the queue.</span>
+    </div>
+  </form>
+  {% if error %}<p class="flash error">{{ error }}</p>{% endif %}
+  {% if added %}<p class="flash">Following. Their videos are being listed now and will appear in the queue shortly.</p>{% endif %}
+</section>
+
+<section>
+  <h2>Following <span class="muted">{{ subs | length }}</span></h2>
+  {% for s in subs %}
+  <article class="sub {{ 'paused' if not s.active }}">
+    <div class="sub-main">
+      <h3><a href="/?channel={{ s.channel_id }}">{{ s.name }}</a>
+        {% if s.handle %}<a class="muted" href="https://www.youtube.com/{{ s.handle }}" target="_blank" rel="noopener">{{ s.handle }}</a>{% endif %}
+        {% if not s.active %}<span class="badge">paused</span>{% endif %}
+      </h3>
+      <p class="meta">
+        {{ s.collected }} in your catalog{% if s.waiting %} · {{ s.waiting }} waiting in the queue{% endif %}
+        · collects {{ [s.include_videos and 'videos', s.include_streams and 'live streams', s.include_shorts and 'Shorts'] | select | join(', ') }}
+        · {{ 'with' if s.backfill else 'without' }} back catalog
+      </p>
+      <p class="meta">
+        {% if s.status == 'checking' %}<span class="spinner"></span> Checking now…
+        {% elif s.status == 'error' %}<span class="err">Last check failed:</span> {{ s.message }}
+        {% elif s.last_checked %}Checked <time datetime="{{ s.last_checked }}">{{ s.last_checked }}</time>: {{ s.message }}
+        {% else %}Waiting for the first check…{% endif %}
+      </p>
+    </div>
+    <div class="sub-actions">
+      <form method="post" action="/subscriptions/{{ s.id }}/check"><button class="small ghost" {{ 'disabled' if s.status == 'checking' }}>Check now</button></form>
+      {% if s.active %}
+      <form method="post" action="/subscriptions/{{ s.id }}/pause"><button class="small ghost">Pause</button></form>
+      {% else %}
+      <form method="post" action="/subscriptions/{{ s.id }}/resume"><button class="small ghost">Resume</button></form>
+      {% endif %}
+      <form method="post" action="/subscriptions/{{ s.id }}/delete"
+            onsubmit="return confirm('Stop following {{ s.name | e }}? Videos already collected stay in your catalog; ones still waiting in the queue are dropped.')">
+        <button class="small ghost danger">Unfollow</button></form>
+    </div>
+  </article>
+  {% else %}
+  <p class="muted">You're not following anyone yet.</p>
+  {% endfor %}
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+  // Show check times in your own time zone, e.g. "today 9:14 PM".
+  for (const el of document.querySelectorAll("time[datetime]")) {
+    const d = new Date(el.getAttribute("datetime"));
+    const today = new Date().toDateString() === d.toDateString();
+    el.textContent = (today ? "today " : d.toLocaleDateString() + " ") +
+      d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+  // Refresh while a check is running.
+  if (document.querySelector(".sub .spinner")) setTimeout(() => location.reload(), 3000);
+</script>
+{% endblock %}

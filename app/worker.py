@@ -2,8 +2,9 @@
 
 import logging
 import threading
+import time
 
-from . import captions, db, library, summarize, transcribe, youtube
+from . import captions, config, db, library, summarize, transcribe, youtube
 
 log = logging.getLogger(__name__)
 _wake = threading.Event()
@@ -49,6 +50,8 @@ def _loop() -> None:
             log.exception("job %s failed", job["id"])
             with db.session() as conn:
                 db.set_job(conn, job["id"], status="error", message=_short_error(exc))
+        if job.get("priority"):
+            time.sleep(config.JOB_DELAY_SECONDS)
 
 
 def _short_error(exc: Exception) -> str:

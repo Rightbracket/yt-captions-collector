@@ -2,6 +2,7 @@
 
 import logging
 import re
+from urllib.parse import quote
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from . import captions, config, db, library, llm, summarize, transcribe, worker
+from . import captions, config, db, library, llm, subscriptions, summarize, transcribe, worker
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -24,6 +25,7 @@ VIDEO_ID_RE = re.compile(r"(?:[?&]v=|youtu\.be/|/shorts/|/live/|/embed/)([\w-]{1
 async def lifespan(_app: FastAPI):
     db.init()
     worker.start()
+    subscriptions.start()
     yield
 
 
@@ -54,14 +56,24 @@ def _queue(text: str) -> int:
 # --- pages ------------------------------------------------------------------
 
 @app.get("/", response_class=HTMLResponse)
-def index(request: Request, q: str = "", tag: str = "", added: int | None = None):
+def index(request: Request, q: str = "", tag: str = "", channel: str = "", added: int | None = None):
     with db.session() as conn:
-        videos = db.list_videos(conn, q=q, tag=tag)
+        videos = db.list_videos(conn, q=q, tag=tag, channel_id=channel)
         jobs = db.recent_jobs(conn)
+        queued = db.queued_count(conn)
         tags = db.all_tags(conn)
         total = conn.execute("SELECT count(*) FROM videos").fetchone()[0]
+        channel_name = None
+        if channel:
+            row = conn.execute(
+                "SELECT channel FROM videos WHERE channel_url = ? LIMIT 1", (db.channel_url(channel),)
+            ).fetchone() or conn.execute(
+                "SELECT name AS channel FROM subscriptions WHERE channel_id = ?", (channel,)
+            ).fetchone()
+            channel_name = row["channel"] if row else channel
     return templates.TemplateResponse(request, "index.html", {
         "videos": videos, "jobs": jobs, "tags": tags, "q": q, "tag": tag,
+        "channel": channel, "channel_name": channel_name, "queued": queued,
         "total": total, "added": added, "status": _status(),
     })
 
@@ -82,7 +94,56 @@ def add_page(request: Request, url: str = ""):
 def jobs_fragment(request: Request):
     with db.session() as conn:
         jobs = db.recent_jobs(conn)
-    return templates.TemplateResponse(request, "_jobs.html", {"jobs": jobs})
+        queued = db.queued_count(conn)
+    return templates.TemplateResponse(request, "_jobs.html", {"jobs": jobs, "queued": queued})
+
+
+# --- subscriptions ------------------------------------------------------------
+
+@app.get("/subscriptions", response_class=HTMLResponse)
+def subscriptions_page(request: Request, error: str = "", added: int | None = None):
+    with db.session() as conn:
+        subs = db.list_subscriptions(conn)
+    return templates.TemplateResponse(request, "subscriptions.html", {
+        "subs": subs, "error": error, "added": added, "hours": config.SUBSCRIPTION_CHECK_HOURS,
+    })
+
+
+@app.post("/subscriptions")
+def subscriptions_add(link: str = Form(""), past: bool = Form(False), videos: bool = Form(False),
+                      streams: bool = Form(False), shorts: bool = Form(False)):
+    if not (videos or streams or shorts):
+        return RedirectResponse("/subscriptions?error=" + quote("Pick at least one of videos, live streams or Shorts."), status_code=303)
+    try:
+        channel = subscriptions.resolve_channel(link)
+    except subscriptions.ChannelNotFound as exc:
+        return RedirectResponse("/subscriptions?error=" + quote(str(exc)), status_code=303)
+    with db.session() as conn:
+        sub_id = db.add_subscription(
+            conn, channel["channel_id"], channel["name"], channel["handle"],
+            include_videos=videos, include_streams=streams, include_shorts=shorts, backfill=past,
+        )
+    subscriptions.wake()
+    return RedirectResponse(f"/subscriptions?added={sub_id}", status_code=303)
+
+
+@app.post("/subscriptions/{sub_id}/{action}")
+def subscriptions_action(sub_id: int, action: str):
+    with db.session() as conn:
+        if not db.get_subscription(conn, sub_id):
+            raise HTTPException(404, "No such subscription")
+        if action == "check":
+            db.update_subscription(conn, sub_id, status="new", message="check requested")
+        elif action == "pause":
+            db.update_subscription(conn, sub_id, active=0)
+        elif action == "resume":
+            db.update_subscription(conn, sub_id, active=1)
+        elif action == "delete":
+            db.delete_subscription(conn, sub_id)
+        else:
+            raise HTTPException(404, "Unknown action")
+    subscriptions.wake()
+    return RedirectResponse("/subscriptions", status_code=303)
 
 
 @app.post("/jobs/clear")

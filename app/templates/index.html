@@ -25,9 +25,11 @@
   <form class="search" method="get" action="/">
     <input type="search" name="q" value="{{ q }}" placeholder="Search titles, summaries, tags and transcripts">
     {% if tag %}<input type="hidden" name="tag" value="{{ tag }}">{% endif %}
+    {% if channel %}<input type="hidden" name="channel" value="{{ channel }}">{% endif %}
     <button type="submit">Search</button>
-    {% if q or tag %}<a href="/" class="ghost-link">Clear</a>{% endif %}
+    {% if q or tag or channel %}<a href="/" class="ghost-link">Clear</a>{% endif %}
   </form>
+  {% if channel %}<p class="filter">Showing videos from <strong>{{ channel_name }}</strong> · <a href="/{% if q %}?q={{ q | urlencode }}{% endif %}">show everyone</a></p>{% endif %}
   {% if tags %}
   <div class="tags">
     {% for t, n in tags %}
@@ -36,19 +38,19 @@
   </div>
   {% endif %}
 
-  <h2>Catalog <span class="muted">{{ videos | length }}{% if q or tag %} of {{ total }}{% endif %} videos</span></h2>
+  <h2>Catalog <span class="muted">{{ videos | length }}{% if q or tag or channel %} of {{ total }}{% endif %} videos</span></h2>
   {% for v in videos %}
   <article class="video">
     <a href="/video/{{ v.id }}"><img class="thumb" loading="lazy" src="https://i.ytimg.com/vi/{{ v.id }}/mqdefault.jpg" alt=""></a>
     <div>
       <h3><a href="/video/{{ v.id }}">{{ v.title }}</a></h3>
-      <p class="meta">{{ v.channel or 'unknown channel' }} · {{ v.upload_date or 'undated' }} · {{ v.duration | duration }} · captions: {{ v.caption_source }}</p>
+      <p class="meta">{% if v.channel_url and '/channel/' in v.channel_url %}<a href="/?channel={{ v.channel_url.rsplit('/', 1)[1] }}">{{ v.channel }}</a>{% else %}{{ v.channel or 'unknown channel' }}{% endif %} · {{ v.upload_date or 'undated' }} · {{ v.duration | duration }} · captions: {{ v.caption_source }}</p>
       {% if v.summary %}<p class="summary">{{ v.summary }}</p>{% endif %}
       {% if v.tags %}<p class="tags small">{% for t in v.tags %}<a class="tag" href="/?tag={{ t | urlencode }}">{{ t }}</a>{% endfor %}</p>{% endif %}
     </div>
   </article>
   {% else %}
-  <p class="muted">{{ 'No matches.' if q or tag else 'No videos yet. Paste a link above.' }}</p>
+  <p class="muted">{{ 'No matches.' if q or tag or channel else 'No videos yet. Paste a link above.' }}</p>
   {% endfor %}
 </section>
 

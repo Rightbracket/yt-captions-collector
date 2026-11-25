@@ -37,3 +37,10 @@ WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "small")
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
 SUMMARY_MODEL = os.environ.get("SUMMARY_MODEL", "claude-opus-5-5")
 SUMMARY_EFFORT = os.environ.get("SUMMARY_EFFORT", "low")
+
+# How often each followed channel is checked for new uploads.
+SUBSCRIPTION_CHECK_HOURS = float(os.environ.get("SUBSCRIPTION_CHECK_HOURS", "6"))
+
+# Pause between videos collected from subscriptions, to stay gentle with YouTube
+# while a large back catalog is being collected.
+JOB_DELAY_SECONDS = float(os.environ.get("JOB_DELAY_SECONDS", "3"))
