@@ -70,3 +70,16 @@ def test_job_keeps_title_after_video_is_removed(store):
         job = db.recent_jobs(conn)[0]
     assert job["title"] == "How/To: Fix *Things*"
     assert not job["in_catalog"]
+
+
+def test_title_matches_rank_above_transcript_mentions(store):
+    db, _, _ = store
+    with db.session() as conn:
+        # Many transcript mentions of every word, but not the title.
+        noisy = "[00:00] " + " ".join(["the man who calls bs on ai"] * 50)
+        db.save_video(conn, _video(id="noisy00000a", title="Something else entirely", transcript=noisy))
+        db.save_video(conn, _video(id="target0000a", title="The Man Who Calls BS On AI: They're Lying",
+                                   transcript="[00:00] An interview about tech."))
+        db.save_video(conn, _video(id="partial000a", title="Calls about AI from a man", transcript=noisy))
+        ids = [v["id"] for v in db.list_videos(conn, q="The Man Who Calls BS On AI")]
+    assert ids[0] == "target0000a"

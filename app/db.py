@@ -235,6 +235,10 @@ def reindex(conn, video_id: str) -> None:
         )
 
 
+# Column weights for ranking: video_id, title, channel, tags, summary, transcript.
+BM25_WEIGHTS = "0.0, 10.0, 5.0, 5.0, 3.0, 1.0"
+
+
 def _fts_query(text: str) -> str:
     # Quote each word so punctuation in the search box can't break FTS syntax.
     words = [w.replace('"', "") for w in text.split()]
@@ -279,7 +283,20 @@ def list_videos(conn, q: str = "", tag: str = "", channel_id: str = "", sort: st
     if sort in SORTS:
         sql += " ORDER BY " + SORTS[sort][1]
     else:  # best match when searching, otherwise newest added
-        sql += " ORDER BY bm25(videos_fts), v.added_at DESC" if q.strip() else " ORDER BY v.added_at DESC"
+        if q.strip():
+            # Best match: the exact phrase in the title first, then every word in
+            # the title, then relevance with title hits weighted far above
+            # transcript hits (a long transcript mentions almost everything).
+            phrase = " ".join(q.lower().split())
+            words = [w for w in phrase.split() if w]
+            sql += (
+                " ORDER BY instr(lower(v.title), ?) = 0, "
+                + "(" + " + ".join("(instr(lower(v.title), ?) = 0)" for _ in words) + "), "
+                + f"bm25(videos_fts, {BM25_WEIGHTS}), v.added_at DESC"
+            )
+            params += [phrase, *words]
+        else:
+            sql += " ORDER BY v.added_at DESC"
     return [video_dict(r) for r in conn.execute(sql, params).fetchall()]
 
 
