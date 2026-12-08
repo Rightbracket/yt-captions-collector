@@ -146,3 +146,7 @@ docker compose build --pull --no-cache && docker compose up -d
 ```bash
 docker compose run --rm --no-deps yt-captions-collector python -m pytest -q tests
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
