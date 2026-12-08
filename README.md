@@ -4,6 +4,8 @@ Paste a YouTube link into a web page; the video goes into a searchable catalog
 (title, channel, URL, date, tags, short summary) and its captions are saved as a
 readable text file. Everything runs in Docker; nothing is installed on the Mac.
 
+![The catalog page: add box, search and filters, and collected videos with summaries and tags](docs/catalog.png)
+
 ## Start it
 
 ```bash
