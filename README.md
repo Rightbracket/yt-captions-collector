@@ -89,7 +89,7 @@ in `.env` are the starting point; anything saved on the page wins.
 | `models/` | Whisper model cache |
 | `cookies.txt` | Optional: a Netscape cookie file, for age-restricted or members-only videos |
 
-## Startup settings in `.env`
+## Settings
 
 All in `.env` (see `.env.example`): port, Claude key and model, caption
 languages, Whisper on or off and its model size, and playlist size. Set
@@ -148,12 +148,6 @@ docker compose build --pull --no-cache && docker compose up -d
 ```bash
 docker compose run --rm --no-deps yt-captions-collector python -m pytest -q tests
 ```
-
-## Contributions
-
-This is shared as is.
-Issues and pull requests are turned off, and contributions are not accepted.
-You are welcome to fork it and make it your own under the license below.
 
 ## License
 
